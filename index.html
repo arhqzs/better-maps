@@ -83,6 +83,22 @@
   .desc { margin: 6px 0; font-size: 13px; }
   .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 6px; }
   .photos img { width: 100%; height: 56px; object-fit: cover; border-radius: 4px; display: block; }
+  #darkBtn[aria-pressed="true"]::after { content: " · on"; color: #1a73e8; }
+  /* dark mode, Google's night colours */
+  body.dark { color: #e8eaed; }
+  body.dark .card, body.dark .chip, body.dark .field, body.dark #locate, body.dark .leaflet-bar a,
+  body.dark .leaflet-control-layers, body.dark .leaflet-popup-content-wrapper, body.dark .leaflet-popup-tip { background: #202124; color: #e8eaed; }
+  body.dark .field { border-color: #5f6368; }
+  body.dark .icon { color: #bdc1c6; }
+  body.dark .icon:hover, body.dark .chip:hover, body.dark .ghost:hover, body.dark .modes button:hover,
+  body.dark #results div:hover, body.dark .leaflet-bar a:hover { background: #303134; }
+  body.dark #results div { border-color: #303134; }
+  body.dark .chip[aria-pressed="true"], body.dark .modes button[aria-checked="true"] { background: #394457; color: #8ab4f8; }
+  body.dark a, body.dark .ghost, body.dark .menuItem:hover, body.dark .legs summary, body.dark #locate { color: #8ab4f8; }
+  body.dark .hint, body.dark #menu label, body.dark .legs details ol { color: #9aa0a6; }
+  body.dark .leaflet-control-attribution, body.dark .leaflet-control-scale-line { background: rgba(32,33,36,.8); color: #bdc1c6; }
+  body.dark .leaflet-control-attribution a { color: #8ab4f8; }
+  body.dark #map { background: #202124; }
   @media (max-width: 600px) { #top { top: 8px; left: 8px; right: 8px; } #top > * { width: 100%; } }
 </style>
 </head>
@@ -116,6 +132,7 @@
         <option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option>
       </select>
     </label>
+    <button type="button" class="menuItem" id="darkBtn" aria-pressed="false">🌙 Dark mode</button>
     <button type="button" class="menuItem" data-open="vidBox">🎥 Find a location from a video</button>
     <button type="button" class="menuItem" data-open="dirBox">➦ Directions</button>
   </div>

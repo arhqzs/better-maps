@@ -11,29 +11,62 @@ L.control.zoom({ position: 'bottomright' }).addTo(map);
 const streets = L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/liberty',
   attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles © OpenStreetMap contributors' }).addTo(map);
 const gl = streets.getMaplibreMap();
+// isStyleLoaded() turns false for a moment after every change, so remember the first load instead.
+let glReady = false;
+gl.once('load', () => (glReady = true));
 map.createPane('sat').style.zIndex = 150; // under the vector map's labels
 const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { pane: 'sat', maxZoom: 19, attribution: 'Imagery © Esri' });
 // Satellite keeps the vector map on top with only its labels and icons showing (like Google's satellite view),
 // so names stay clickable and in the chosen language.
 const mapOnly = L.layerGroup();
 L.control.layers({ Map: mapOnly.addTo(map), Satellite: satellite }, null, { position: 'bottomright' }).addTo(map);
-const hybridPaint = {}, hybridVis = {}; // original label colours and layer visibility, restored when going back to the map
-function applySatellite() {
-  if (!gl.isStyleLoaded()) return;
+// Dark mode recolours the same map (so its icons and stations stay), turning light colours dark and dark text light.
+const COLOR_PROPS = ['background-color', 'fill-color', 'fill-outline-color', 'line-color', 'fill-extrusion-color', 'text-color', 'text-halo-color'];
+const cvs = document.createElement('canvas').getContext('2d');
+function darkColor(c, text = false) {
+  cvs.fillStyle = '#000'; cvs.fillStyle = c;
+  const f = cvs.fillStyle; // "#rrggbb" when opaque, "rgba(r, g, b, a)" otherwise
+  const [r, g, bl, a] = f[0] === '#' ? [...[1, 3, 5].map(i => parseInt(f.slice(i, i + 2), 16) / 255), 1]
+    : f.match(/[\d.]+/g).map((v, i) => i < 3 ? v / 255 : +v);
+  const max = Math.max(r, g, bl), min = Math.min(r, g, bl), l = (max + min) / 2, d = max - min;
+  const sat = d && d / (1 - Math.abs(2 * l - 1));
+  const h = !d ? 0 : max === r ? ((g - bl) / d + 6) % 6 : max === g ? (bl - r) / d + 2 : (r - g) / d + 4;
+  // Muted colours; near-greys get Google's night blue-grey tint.
+  const grey = sat * 0.35 < 0.08;
+  return `hsla(${grey ? 215 : Math.round(h * 60)}, ${grey ? 18 : Math.round(sat * 35)}%, ${Math.round(((text ? 0.5 : 0.13) + (1 - l) * (text ? 0.4 : 0.62)) * 100)}%, ${a})`;
+}
+console.assert(darkColor('#ffffff').startsWith('hsla(215, 18%, 13%') && darkColor('#000').startsWith('hsla(215, 18%, 75%'), 'darkColor');
+// Recolour every colour inside a style value, including zoom-based expressions.
+const darkValue = (v, text) => typeof v === 'string' ? (CSS.supports('color', v) ? darkColor(v, text) : v)
+  : Array.isArray(v) ? v.map(x => darkValue(x, text)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, darkValue(x, text)])) : v;
+let dark = localStorage.getItem('dark') ? localStorage.getItem('dark') === '1' : matchMedia('(prefers-color-scheme: dark)').matches;
+
+// One place decides every layer's look from its original style: satellite and/or dark.
+const origPaint = {}, origVis = {};
+function restyle() {
+  document.body.classList.toggle('dark', dark);
+  if (!glReady) return;
   const sat = map.hasLayer(satellite);
   for (const l of gl.getStyle().layers) {
-    if (l.type !== 'symbol') {
-      hybridVis[l.id] ??= l.layout?.visibility ?? 'visible';
-      gl.setLayoutProperty(l.id, 'visibility', sat ? 'none' : hybridVis[l.id]);
-      continue;
-    }
-    if (!JSON.stringify(l.layout?.['text-field'] ?? '').includes('"name')) continue; // road-number shields keep their colours
-    hybridPaint[l.id] ??= ['text-color', 'text-halo-color'].map(k => gl.getPaintProperty(l.id, k));
-    gl.setPaintProperty(l.id, 'text-color', sat ? '#fff' : hybridPaint[l.id][0]);
-    gl.setPaintProperty(l.id, 'text-halo-color', sat ? 'rgba(0,0,0,.75)' : hybridPaint[l.id][1]);
+    origVis[l.id] ??= l.layout?.visibility ?? 'visible';
+    origPaint[l.id] ??= Object.fromEntries(COLOR_PROPS.filter(k => l.paint?.[k] !== undefined).map(k => [k, l.paint[k]]));
+    const pattern = l.paint?.['fill-pattern'] || l.paint?.['line-pattern']; // light hatching that glares at night
+    gl.setLayoutProperty(l.id, 'visibility', (sat && l.type !== 'symbol') || (dark && pattern) ? 'none' : origVis[l.id]);
+    const names = l.type === 'symbol' && JSON.stringify(l.layout?.['text-field'] ?? '').includes('"name'); // not road-number shields
+    for (const [k, v] of Object.entries(origPaint[l.id]))
+      gl.setPaintProperty(l.id, k, sat && names && k === 'text-color' ? '#fff' : sat && names && k === 'text-halo-color' ? 'rgba(0,0,0,.75)'
+        : dark ? darkValue(v, k === 'text-color') : v);
   }
 }
-gl.on('load', applySatellite);
+restyle();
+$('darkBtn').setAttribute('aria-pressed', dark);
+$('darkBtn').onclick = () => {
+  dark = !dark;
+  localStorage.setItem('dark', dark ? '1' : '0');
+  $('darkBtn').setAttribute('aria-pressed', dark);
+  restyle();
+};
+gl.on('load', restyle);
 // The map's own shop/food/transit icons are tiny by default; draw them bigger so they read at a glance.
 gl.on('load', () => {
   for (const l of gl.getStyle().layers)
@@ -42,7 +75,7 @@ gl.on('load', () => {
       gl.setLayoutProperty(l.id, 'text-size', 13);
     }
 });
-map.on('baselayerchange', applySatellite);
+map.on('baselayerchange', restyle);
 L.control.scale({ position: 'bottomleft' }).addTo(map);
 
 const searchLayer = L.layerGroup().addTo(map);
@@ -115,7 +148,7 @@ gl.on('load', applyLang);
 $('lang').onchange = () => {
   lang = $('lang').value;
   localStorage.setItem('lang', lang);
-  if (gl.isStyleLoaded()) applyLang();
+  if (glReady) applyLang();
 };
 const langParam = () => lang && lang !== 'local' ? `&accept-language=${lang}` : '';
 
