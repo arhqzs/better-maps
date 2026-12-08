@@ -34,6 +34,14 @@ function applySatellite() {
   }
 }
 gl.on('load', applySatellite);
+// The map's own shop/food/transit icons are tiny by default; draw them bigger so they read at a glance.
+gl.on('load', () => {
+  for (const l of gl.getStyle().layers)
+    if (/^poi_/.test(l.id) && l.layout?.['icon-image']) {
+      gl.setLayoutProperty(l.id, 'icon-size', l.id === 'poi_transit' ? 1 : 1.4);
+      gl.setLayoutProperty(l.id, 'text-size', 13);
+    }
+});
 map.on('baselayerchange', applySatellite);
 L.control.scale({ position: 'bottomleft' }).addTo(map);
 
@@ -409,8 +417,8 @@ document.addEventListener('click', e => {
 
 // ---------- bathrooms & ATMs (OpenStreetMap via Overpass) ----------
 const POI = {
-  toilets: { q: 'nwr[amenity=toilets];', icon: '🚻', label: 'Bathroom' },
-  atm: { q: 'nwr[amenity=atm];nwr[amenity=bank][atm=yes];', icon: '🏧', label: 'ATM' },
+  toilets: { q: 'nwr[amenity=toilets];', icon: '🚻', label: 'Bathroom', color: '#1a73e8' },
+  atm: { q: 'nwr[amenity=atm];nwr[amenity=bank][atm=yes];', icon: '🏧', label: 'ATM', color: '#188038' },
 };
 const details = t => [['Hours', t.opening_hours], ['Fee', t.fee], ['Wheelchair', t.wheelchair], ['Access', t.access],
   ['Changing table', t.changing_table], ['Operator', t.operator], ['Brand', t.brand]]
@@ -432,7 +440,8 @@ async function loadPoi(type) {
   for (const el of j.elements) {
     const ll = el.center ? [el.center.lat, el.center.lon] : [el.lat, el.lon];
     const t = el.tags || {};
-    L.marker(ll, { icon: L.divIcon({ className: 'poi', html: p.icon, iconSize: [28, 28] }), title: t.name || p.label })
+    L.marker(ll, { icon: L.divIcon({ className: 'pin', html: `<span style="background:${p.color}"><i>${p.icon}</i></span>`,
+      iconSize: [36, 44], iconAnchor: [18, 41], popupAnchor: [0, -40] }), title: t.name || p.label })
       .bindPopup(popupHtml(t.name || t.operator || p.label, ll, details(t))).addTo(p.layer);
   }
   status(`${j.elements.length} ${p.label}${j.elements.length === 1 ? '' : 's'} in view`);

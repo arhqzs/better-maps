@@ -71,7 +71,11 @@
     background: #fff; font-size: 20px; color: #1a73e8; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
   .leaflet-bar { border: none !important; box-shadow: 0 1px 4px rgba(0,0,0,.3) !important; border-radius: 8px !important; overflow: hidden; }
   .leaflet-control-layers { border: none !important; box-shadow: 0 1px 4px rgba(0,0,0,.3) !important; border-radius: 8px !important; }
-  .poi { font-size: 18px; line-height: 28px; text-align: center; background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  /* Google-style pin: coloured teardrop with a white ring, icon inside */
+  .pin span { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 2px;
+    border: 2px solid #fff; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-sizing: border-box;
+    box-shadow: 0 2px 5px rgba(0,0,0,.45); font-size: 17px; }
+  .pin i { transform: rotate(45deg); font-style: normal; line-height: 1; }
   .leaflet-popup-content-wrapper { border-radius: 12px; }
   .leaflet-popup-content { width: 260px; font-size: 14px; }
   .leaflet-popup-content button { margin-top: 8px; border: none; background: #1a73e8; color: #fff; border-radius: 16px; padding: 6px 14px; }
