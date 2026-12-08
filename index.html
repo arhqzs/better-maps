@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Better Maps</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body, #map { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
+  #panel { position: absolute; top: 10px; left: 10px; z-index: 1000; width: 360px; max-width: calc(100% - 20px);
+    max-height: calc(100% - 20px); overflow: auto; background: #fff; border-radius: 12px;
+    box-shadow: 0 2px 12px rgba(0,0,0,.25); padding: 12px; box-sizing: border-box; }
+  form { display: flex; gap: 6px; flex-wrap: wrap; }
+  input, select, button { font: inherit; padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px; }
+  input { flex: 1; min-width: 0; }
+  button { background: #1a73e8; color: #fff; border: none; cursor: pointer; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+  .chip { background: #f1f3f4; color: #202124; border-radius: 999px; }
+  .chip[aria-pressed="true"] { background: #1a73e8; color: #fff; }
+  details { border-top: 1px solid #eee; padding-top: 8px; margin-top: 8px; }
+  summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+  #dirForm input, #dirForm select, #vidBox input { flex-basis: 100%; }
+  #vidBox > * { display: block; width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+  #results div { padding: 6px 4px; cursor: pointer; border-bottom: 1px solid #f1f1f1; font-size: 14px; }
+  #results div:hover { background: #f8f9fa; }
+  #route ol { padding-left: 20px; font-size: 14px; }
+  #status { font-size: 13px; color: #5f6368; min-height: 1em; }
+  .hint { font-size: 13px; color: #5f6368; margin: 0 0 6px; }
+  .poi { font-size: 18px; line-height: 28px; text-align: center; background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .leaflet-popup-content button { margin-top: 6px; padding: 4px 10px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<aside id="panel">
+  <form id="searchForm">
+    <input id="q" placeholder="Search places or addresses" aria-label="Search">
+    <button>Search</button>
+  </form>
+  <div id="results"></div>
+  <div class="chips">
+    <button class="chip" data-poi="toilets" aria-pressed="false">🚻 Bathrooms</button>
+    <button class="chip" data-poi="atm" aria-pressed="false">🏧 ATMs</button>
+    <button class="chip" id="locate">📍 My location</button>
+  </div>
+  <div id="status" role="status"></div>
+
+  <details id="dirBox">
+    <summary>Directions</summary>
+    <form id="dirForm">
+      <input id="from" placeholder="From (blank = my location)" aria-label="From">
+      <input id="to" placeholder="To" aria-label="To" required>
+      <select id="mode" aria-label="Travel mode">
+        <option value="car">🚗 Drive</option><option value="foot">🚶 Walk</option><option value="bike">🚲 Bike</option>
+      </select>
+      <button>Go</button>
+    </form>
+    <div id="route"></div>
+  </details>
+
+  <details id="vidBox">
+    <summary>Find location from a video</summary>
+    <p class="hint">Paste a TikTok / Instagram link (needs the helper running on your PC), or upload a video file.</p>
+    <input id="link" type="url" placeholder="https://www.tiktok.com/…" aria-label="TikTok or Instagram link">
+    <input type="file" id="vid" accept="video/*" aria-label="Video file">
+    <input id="caption" placeholder="Optional: caption, hashtags or location tag" aria-label="Caption">
+    <input id="apiKey" type="password" placeholder="Anthropic API key (for AI guess)" aria-label="Anthropic API key">
+    <button id="vidGo" type="button">Find location</button>
+    <div id="vidOut"></div>
+  </details>
+</aside>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
