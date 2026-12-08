@@ -414,6 +414,13 @@ map.on('popupopen', ({ popup }) => markSave(popup.getElement())); // cached card
 // ---------- saved places: Google's three default lists, kept in this browser ----------
 const LISTS = { fav: { label: 'Favorites', icon: '❤️', color: '#d93025' }, want: { label: 'Want to go', icon: '🚩', color: '#188038' },
   star: { label: 'Starred places', icon: '⭐', color: '#f29900' } };
+let custom = JSON.parse(localStorage.getItem('lists') || '{}'); // your own lists: { id: { label, icon, color } }
+Object.assign(LISTS, custom);
+const PALETTE = ['#1a73e8', '#9334e6', '#e8710a', '#12b5cb', '#d01884', '#5f6368'];
+// "🍕 Pizza spots" → icon 🍕, name "Pizza spots"; without a leading emoji the list gets 📌.
+const parseListName = t => { const m = t.trim().match(/^(\p{Extended_Pictographic}️?)\s*(.*)$/u); return m ? { icon: m[1], label: m[2] || m[1] } : { icon: '📌', label: t.trim() }; };
+console.assert(parseListName('🍕 Pizza').icon === '🍕' && parseListName('🍕 Pizza').label === 'Pizza' && parseListName('Date night').icon === '📌', 'parseListName');
+function storeLists() { localStorage.setItem('lists', JSON.stringify(custom)); }
 let saved = JSON.parse(localStorage.getItem('saved') || '[]'); // [{ list, name, kind, ll }]
 const llKey = ll => ll.map(n => (+n).toFixed(5)).join(',');
 const listsAt = key => saved.filter(s => llKey(s.ll) === key).map(s => s.list);
@@ -441,21 +448,45 @@ function saveMenu(b) {
   const place = b.closest('.place'), lists = listsAt(llKey(b.dataset.ll.split(',')));
   place.querySelector('.saveMenu')?.remove();
   b.closest('.acts').insertAdjacentHTML('afterend', `<div class="saveMenu">` + Object.entries(LISTS).map(([k, l]) =>
-    `<button data-list="${k}" aria-pressed="${lists.includes(k)}">${l.icon} ${l.label}${lists.includes(k) ? '<b>✓</b>' : ''}</button>`).join('') + '</div>');
+    `<button data-list="${k}" aria-pressed="${lists.includes(k)}">${l.icon} ${esc(l.label)}${lists.includes(k) ? '<b>✓</b>' : ''}</button>`).join('') +
+    '<button data-newlist>＋ New list</button></div>');
 }
 function renderSaved() {
-  $('savedList').innerHTML = saved.length ? Object.entries(LISTS).map(([k, l]) => {
+  $('savedList').innerHTML = (saved.length ? '' : '<p class="hint">No saved places yet. Open any place and tap 🔖 Save.</p>') + Object.entries(LISTS).map(([k, l]) => {
     const items = saved.map((s, i) => [s, i]).filter(([s]) => s.list === k);
-    return items.length ? `<p class="resHead">${l.icon} ${l.label} · ${items.length}</p>` + items.map(([s, i]) =>
+    const del = custom[k] ? ` <button class="ghost" data-dellist="${k}" aria-label="Delete list ${esc(l.label)}" title="Delete list">🗑</button>` : '';
+    return items.length || custom[k] ? `<p class="resHead">${l.icon} ${esc(l.label)} · ${items.length}${del}</p>` + items.map(([s, i]) =>
       `<div data-saved="${i}"><span><b>${esc(s.name)}</b><small>${esc(s.kind)}</small></span>` +
       `<button class="ghost" data-unsave="${i}" aria-label="Remove ${esc(s.name)}" title="Remove">✕</button></div>`).join('') : '';
-  }).join('') : '<p class="hint">No saved places yet. Open any place and tap 🔖 Save.</p>';
+  }).join('') + '<button type="button" class="ghost" data-newlist>＋ New list</button>';
 }
 function storeSaved() { localStorage.setItem('saved', JSON.stringify(saved)); drawSaved(); }
 $('savedBox').addEventListener('toggle', () => $('savedBox').open && renderSaved());
 document.addEventListener('click', e => {
   const b = e.target.closest('.act.save'), li = e.target.closest('.saveMenu [data-list]');
   const un = e.target.closest('[data-unsave]'), row = e.target.closest('[data-saved]');
+  const nl = e.target.closest('[data-newlist]'), dl = e.target.closest('[data-dellist]');
+  if (nl) {
+    const t = prompt('New list name (start with an emoji to give it an icon, e.g. "🍕 Pizza spots")');
+    if (!t?.trim()) return;
+    const id = 'c' + Date.now();
+    LISTS[id] = custom[id] = { ...parseListName(t), color: PALETTE[Object.keys(custom).length % PALETTE.length] };
+    storeLists();
+    const sb = nl.closest('.place')?.querySelector('.act.save');
+    if (!sb) return renderSaved();
+    sb.closest('.place').querySelector('.saveMenu').remove();
+    saveMenu(sb);
+    return sb.closest('.place').querySelector(`[data-list="${id}"]`).click(); // save this place to the new list straight away
+  }
+  if (dl) {
+    const k = dl.dataset.dellist, n = saved.filter(s => s.list === k).length;
+    if (!confirm(`Delete the list "${LISTS[k].label}"${n ? ` and its ${n} saved place${n > 1 ? 's' : ''}` : ''}?`)) return;
+    delete LISTS[k]; delete custom[k];
+    saved = saved.filter(s => s.list !== k);
+    storeLists(); storeSaved(); renderSaved();
+    map.closePopup(); // an open card may still show the deleted list
+    return status('List deleted');
+  }
   if (b) return b.closest('.place').querySelector('.saveMenu') ? b.closest('.place').querySelector('.saveMenu').remove() : saveMenu(b);
   if (li) {
     const sb = li.closest('.place').querySelector('.act.save'), key = llKey(sb.dataset.ll.split(','));
