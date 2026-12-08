@@ -7,7 +7,10 @@ const run = fn => Promise.resolve().then(fn).catch(e => e.name !== 'AbortError' 
 // ---------- map ----------
 const map = L.map('map', { zoomControl: false }).setView([40.7128, -74.006], 13);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
-const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+// Vector map, so labels can be clicked and shown in any language.
+const streets = L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/liberty',
+  attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles © OpenStreetMap contributors' }).addTo(map);
+const gl = streets.getMaplibreMap();
 const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imagery © Esri' });
 L.control.layers({ Map: streets, Satellite: satellite }, null, { position: 'bottomright' }).addTo(map);
 L.control.scale({ position: 'bottomleft' }).addTo(map);
@@ -28,11 +31,46 @@ function locate() {
   }, e => fail(new Error('Location unavailable: ' + e.message)), { enableHighAccuracy: true, timeout: 10000 }));
 }
 locate().then(ll => map.setView(ll, 15)).catch(() => {});
+
+// ---------- language of place names ----------
+let lang = localStorage.getItem('lang') || '';
+$('lang').value = lang;
+const originalFields = {};
+const nameOf = props => (lang && lang !== 'local' && props[`name:${lang}`]) || props.name;
+function applyLang() {
+  for (const l of gl.getStyle().layers) {
+    const field = l.layout?.['text-field'];
+    if (!field || !JSON.stringify(field).includes('"name')) continue; // leave road-number shields alone
+    originalFields[l.id] ??= field;
+    gl.setLayoutProperty(l.id, 'text-field', !lang ? originalFields[l.id]
+      : lang === 'local' ? ['get', 'name'] : ['coalesce', ['get', `name:${lang}`], ['get', 'name']]);
+  }
+}
+gl.on('load', applyLang);
+$('lang').onchange = () => {
+  lang = $('lang').value;
+  localStorage.setItem('lang', lang);
+  if (gl.isStyleLoaded()) applyLang();
+};
+const langParam = () => lang && lang !== 'local' ? `&accept-language=${lang}` : '';
+
+// Click a place name on the map to get its details and directions.
+map.on('click', e => {
+  if (!map.hasLayer(streets)) return;
+  const p = gl.project([e.latlng.lng, e.latlng.lat]);
+  const f = gl.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]])
+    .find(f => f.layer.type === 'symbol' && f.properties.name);
+  if (!f) return;
+  const ll = f.geometry.type === 'Point' ? [f.geometry.coordinates[1], f.geometry.coordinates[0]] : [e.latlng.lat, e.latlng.lng];
+  const name = nameOf(f.properties);
+  const kind = (f.properties.subclass || f.properties.class || f.sourceLayer || '').replace(/_/g, ' ');
+  L.popup().setLatLng(ll).setContent(popupHtml(name, ll, esc(kind))).openOn(map);
+});
 $('locate').onclick = () => run(async () => map.flyTo(await locate(), 16));
 
 // ---------- search ----------
 async function geocode(q) {
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=${encodeURIComponent(q)}&viewbox=${map.getBounds().toBBoxString()}`);
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=${encodeURIComponent(q)}&viewbox=${map.getBounds().toBBoxString()}${langParam()}`);
   if (!r.ok) throw new Error('Search failed');
   return r.json();
 }
@@ -60,7 +98,7 @@ $('searchForm').onsubmit = e => {
 // Right-click / long-press anywhere: "what's here?"
 map.on('contextmenu', e => run(async () => {
   const { lat, lng } = e.latlng;
-  const j = await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`)).json();
+  const j = await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}${langParam()}`)).json();
   L.popup().setLatLng(e.latlng).setContent(popupHtml(j.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`, [lat, lng])).openOn(map);
 }));
 

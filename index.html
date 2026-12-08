@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Better Maps</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
 <style>
   html, body, #map { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
   #panel { position: absolute; top: 10px; left: 10px; z-index: 1000; width: 360px; max-width: calc(100% - 20px);
@@ -42,6 +43,15 @@
     <button class="chip" data-poi="toilets" aria-pressed="false">🚻 Bathrooms</button>
     <button class="chip" data-poi="atm" aria-pressed="false">🏧 ATMs</button>
     <button class="chip" id="locate">📍 My location</button>
+    <select id="lang" class="chip" aria-label="Language for place names">
+      <option value="">🌐 Default names</option>
+      <option value="local">Local language</option>
+      <option value="en">English</option><option value="es">Español</option><option value="fr">Français</option>
+      <option value="de">Deutsch</option><option value="it">Italiano</option><option value="pt">Português</option>
+      <option value="nl">Nederlands</option><option value="ru">Русский</option><option value="ar">العربية</option>
+      <option value="hi">हिन्दी</option><option value="th">ไทย</option><option value="vi">Tiếng Việt</option>
+      <option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option>
+    </select>
   </div>
   <div id="status" role="status"></div>
 
@@ -70,6 +80,8 @@
   </details>
 </aside>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
