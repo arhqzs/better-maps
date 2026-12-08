@@ -32,6 +32,38 @@ function locate() {
 }
 locate().then(ll => map.setView(ll, 15)).catch(() => {});
 
+// ---------- live traffic (TomTom, with the user's own free key kept only in this browser) ----------
+map.createPane('traffic').style.zIndex = 350; // above the base map, below routes and pins
+const tomtomTiles = (kind, style, key) =>
+  `https://api.tomtom.com/traffic/map/4/tile/${kind}/${style}/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&tileSize=256`;
+let trafficLayer = null;
+$('traffic').onclick = () => run(async () => {
+  if (trafficLayer) {
+    trafficLayer.remove();
+    trafficLayer = null;
+    $('traffic').setAttribute('aria-pressed', false);
+    return status('');
+  }
+  const key = localStorage.getItem('tomtomKey') ||
+    prompt('Paste your TomTom API key (free at developer.tomtom.com). It is saved only in this browser.')?.trim();
+  if (!key) return;
+  status('Checking your TomTom key…');
+  // One test image first, so a wrong key shows a clear message instead of an empty map.
+  const test = await fetch(tomtomTiles('flow', 'relative0', key).replace('{z}/{x}/{y}', '3/4/2'));
+  if (!test.ok) {
+    localStorage.removeItem('tomtomKey');
+    throw new Error([401, 403].includes(test.status) ? 'TomTom did not accept that key. Click 🚦 Traffic to enter it again.'
+      : `The traffic service answered with error ${test.status}. Try again later.`);
+  }
+  localStorage.setItem('tomtomKey', key);
+  trafficLayer = L.layerGroup([
+    L.tileLayer(tomtomTiles('flow', 'relative0', key), { pane: 'traffic', opacity: 0.85, maxZoom: 22, attribution: 'Traffic © TomTom' }),
+    L.tileLayer(tomtomTiles('incidents', 's3', key), { pane: 'traffic', maxZoom: 22 }),
+  ]).addTo(map);
+  $('traffic').setAttribute('aria-pressed', true);
+  status('Live traffic: green = moving freely, orange = slow, red = jammed. Icons mark accidents and roadworks.');
+});
+
 // ---------- language of place names ----------
 let lang = localStorage.getItem('lang') || '';
 $('lang').value = lang;
