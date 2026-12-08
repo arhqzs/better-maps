@@ -20,8 +20,11 @@ const routeLayer = L.layerGroup().addTo(map);
 const meMarker = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 });
 let here = null;
 
+// Google's own Street View page opens free with no key; it covers far more of the world than any open source.
+const gsvUrl = ([lat, lon]) => `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lon}`;
 const popupHtml = (name, ll, extra = '') =>
-  `<b>${esc(name)}</b>${extra ? '<br>' + extra : ''}<br><button class="dirHere" data-ll="${ll}" data-name="${esc(name)}">Directions</button>`;
+  `<b>${esc(name)}</b>${extra ? '<br>' + extra : ''}<br><button class="dirHere" data-ll="${ll}" data-name="${esc(name)}">Directions</button>` +
+  ` <a href="${gsvUrl(ll)}" target="_blank" rel="noopener">🚶 Street view</a>`;
 
 function locate() {
   return new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(p => {
@@ -86,8 +89,31 @@ $('lang').onchange = () => {
 };
 const langParam = () => lang && lang !== 'local' ? `&accept-language=${lang}` : '';
 
+// ---------- street view: with the 🚶 button on, click any street to see it ----------
+let streetMode = false;
+$('street').onclick = () => {
+  streetMode = !streetMode;
+  $('street').setAttribute('aria-pressed', streetMode);
+  map.getContainer().style.cursor = streetMode ? 'crosshair' : '';
+  status(streetMode ? 'Street view: click any street on the map.' : '');
+};
+async function showStreet(ll) {
+  const popup = L.popup().setLatLng(ll).setContent('Looking for street photos…').openOn(map);
+  // Panoramax: free, open street photos (best in France and parts of Europe), no key needed.
+  const j = await fetch(`https://api.panoramax.xyz/api/search?place_position=${ll[1]},${ll[0]}&place_distance=0-100&limit=1`)
+    .then(r => r.json()).catch(() => ({}));
+  const pic = j.features?.[0];
+  const viewer = pic && `https://api.panoramax.xyz/#focus=pic&pic=${pic.id}`;
+  popup.setContent((pic
+    ? `<a href="${esc(viewer)}" target="_blank" rel="noopener"><img class="hero" src="${esc(pic.assets.sd.href)}" alt="Street photo near this spot"></a>` +
+      `<small>${esc((pic.properties.datetime || '').slice(0, 10))} · <a href="${esc(viewer)}" target="_blank" rel="noopener">walk around (Panoramax)</a></small><br>`
+    : '<small>No open street photos right here.</small><br>') +
+    `<a href="${gsvUrl(ll)}" target="_blank" rel="noopener">🚶 Open Google Street View here</a>`);
+}
+
 // Click a place name on the map to get its details and directions.
 map.on('click', e => {
+  if (streetMode) return run(() => showStreet([e.latlng.lat, e.latlng.lng]));
   if (!map.hasLayer(streets)) return;
   const p = gl.project([e.latlng.lng, e.latlng.lat]);
   const f = gl.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]])
