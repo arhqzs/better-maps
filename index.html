@@ -7,90 +7,132 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
 <style>
-  html, body, #map { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
-  #panel { position: absolute; top: 10px; left: 10px; z-index: 1000; width: 360px; max-width: calc(100% - 20px);
-    max-height: calc(100% - 20px); overflow: auto; background: #fff; border-radius: 12px;
-    box-shadow: 0 2px 12px rgba(0,0,0,.25); padding: 12px; box-sizing: border-box; }
-  form { display: flex; gap: 6px; flex-wrap: wrap; }
-  input, select, button { font: inherit; padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px; }
-  input { flex: 1; min-width: 0; }
-  button { background: #1a73e8; color: #fff; border: none; cursor: pointer; }
-  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
-  .chip { background: #f1f3f4; color: #202124; border-radius: 999px; }
-  .chip[aria-pressed="true"] { background: #1a73e8; color: #fff; }
-  details { border-top: 1px solid #eee; padding-top: 8px; margin-top: 8px; }
-  summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
-  #dirForm input, #dirForm select, #vidBox input { flex-basis: 100%; }
-  #vidBox > * { display: block; width: 100%; box-sizing: border-box; margin-bottom: 6px; }
-  #results div { padding: 6px 4px; cursor: pointer; border-bottom: 1px solid #f1f1f1; font-size: 14px; }
+  html, body, #map { height: 100%; margin: 0; font-family: Roboto, "Segoe UI", system-ui, sans-serif; color: #202124; }
+  input, select, button { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  /* everything floating at the top left, like Google Maps */
+  #top { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 1000;
+    max-height: calc(100% - 24px); overflow: auto; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+  #top > * { pointer-events: auto; width: 392px; max-width: 100%; box-sizing: border-box; }
+  #top > .chips { width: fit-content; } /* chips run across the map, like Google's */
+  .card { background: #fff; border-radius: 12px; box-shadow: 0 2px 6px rgba(60,64,67,.3), 0 1px 2px rgba(60,64,67,.15); }
+  .bar { display: flex; align-items: center; height: 48px; padding: 0 4px; border-radius: 24px; }
+  .bar input { flex: 1; min-width: 0; border: none; outline: none; font-size: 15px; background: none; padding: 0 4px; }
+  .icon { width: 40px; height: 40px; flex: none; border: none; background: none; border-radius: 50%; font-size: 18px; color: #5f6368; }
+  .icon:hover { background: #f1f3f4; }
+  .icon.dir { background: #1a73e8; color: #fff; width: 34px; height: 34px; margin-left: 4px; font-size: 16px; }
+  .icon.dir:hover { background: #1765cc; }
+  #results:empty { display: none; }
+  #results div { padding: 10px 16px; cursor: pointer; border-bottom: 1px solid #f1f3f4; font-size: 14px; }
+  #results div:last-child { border: none; }
   #results div:hover { background: #f8f9fa; }
-  #route ol { padding-left: 20px; font-size: 14px; }
+  .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+  .chip { flex: none; height: 32px; padding: 0 14px; border: none; border-radius: 16px; background: #fff; font-size: 14px;
+    box-shadow: 0 1px 3px rgba(60,64,67,.35); white-space: nowrap; }
+  .chip:hover { background: #f8f9fa; }
+  .chip[aria-pressed="true"] { background: #e8f0fe; color: #1967d2; box-shadow: 0 0 0 1px #1a73e8; }
+  #menu, details.card { padding: 14px 16px; }
+  #menu[hidden] { display: none; }
+  #menu label { display: block; font-size: 13px; color: #5f6368; margin-bottom: 12px; }
+  #menu select { display: block; width: 100%; margin-top: 4px; }
+  .menuItem { display: block; width: 100%; text-align: left; border: none; background: none; padding: 10px 0; font-size: 15px; }
+  .menuItem:hover { color: #1a73e8; }
+  details.card:not([open]) { display: none; }
+  summary { list-style: none; font-weight: 500; font-size: 16px; margin-bottom: 12px; cursor: default; }
+  summary::-webkit-details-marker { display: none; }
+  .field { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #dadce0; border-radius: 8px; margin-bottom: 8px; background: #fff; }
+  .field:focus { outline: 2px solid #1a73e8; border-color: transparent; }
+  .row { display: flex; gap: 8px; }
+  .primary { border: none; background: #1a73e8; color: #fff; border-radius: 20px; padding: 9px 20px; font-weight: 500; }
+  .primary:hover { background: #1765cc; }
+  .ghost { border: none; background: none; color: #1a73e8; border-radius: 20px; padding: 9px 14px; font-weight: 500; }
+  .ghost:hover { background: #f1f3f4; }
+  #route { font-size: 14px; } #route:empty { display: none; }
+  #route ol { padding-left: 20px; }
   .legs { list-style: none; padding: 0; font-size: 14px; }
   .legs > li { margin-bottom: 10px; border-left: 4px solid #dadce0; padding-left: 8px; }
   .line { display: inline-block; padding: 1px 8px; border-radius: 4px; font-weight: 600; font-size: 13px; }
-  .legs details { margin: 2px 0; } .legs summary { font-weight: normal; margin: 0; color: #1a73e8; }
+  .legs details { margin: 2px 0; } .legs summary { font-weight: normal; font-size: 14px; margin: 0; color: #1a73e8; cursor: pointer; }
   .legs details ol { margin: 4px 0; color: #5f6368; }
-  #status { font-size: 13px; color: #5f6368; min-height: 1em; }
-  .hint { font-size: 13px; color: #5f6368; margin: 0 0 6px; }
+  .hint { font-size: 13px; color: #5f6368; margin: 0 0 10px; }
+  /* status messages pop up at the bottom like Google's snackbar */
+  #status { position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); z-index: 1000; max-width: min(560px, calc(100% - 32px));
+    background: #323232; color: #fff; padding: 12px 18px; border-radius: 6px; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  #status:empty { display: none; }
+  #locate { position: absolute; right: 10px; bottom: 170px; z-index: 1000; width: 40px; height: 40px; border: none; border-radius: 8px;
+    background: #fff; font-size: 20px; color: #1a73e8; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .leaflet-bar { border: none !important; box-shadow: 0 1px 4px rgba(0,0,0,.3) !important; border-radius: 8px !important; overflow: hidden; }
+  .leaflet-control-layers { border: none !important; box-shadow: 0 1px 4px rgba(0,0,0,.3) !important; border-radius: 8px !important; }
   .poi { font-size: 18px; line-height: 28px; text-align: center; background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
-  .leaflet-popup-content button { margin-top: 6px; padding: 4px 10px; }
-  .leaflet-popup-content { width: 260px; }
+  .leaflet-popup-content-wrapper { border-radius: 12px; }
+  .leaflet-popup-content { width: 260px; font-size: 14px; }
+  .leaflet-popup-content button { margin-top: 8px; border: none; background: #1a73e8; color: #fff; border-radius: 16px; padding: 6px 14px; }
   .hero { display: block; width: 100%; height: 140px; object-fit: cover; border-radius: 8px; margin-top: 6px; }
   .desc { margin: 6px 0; font-size: 13px; }
   .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 6px; }
   .photos img { width: 100%; height: 56px; object-fit: cover; border-radius: 4px; display: block; }
+  @media (max-width: 600px) { #top { top: 8px; left: 8px; right: 8px; } #top > * { width: 100%; } }
 </style>
 </head>
 <body>
 <div id="map"></div>
-<aside id="panel">
-  <form id="searchForm">
-    <input id="q" placeholder="Search places or addresses" aria-label="Search">
-    <button>Search</button>
+<div id="top">
+  <form id="searchForm" class="card bar" role="search">
+    <button type="button" class="icon" id="menuBtn" aria-label="Menu" aria-expanded="false">☰</button>
+    <input id="q" placeholder="Search Better Maps" aria-label="Search places or addresses" autocomplete="off">
+    <button class="icon" aria-label="Search">🔍</button>
+    <button type="button" class="icon dir" id="dirBtn" aria-label="Directions" title="Directions">➦</button>
   </form>
-  <div id="results"></div>
+  <div id="results" class="card"></div>
   <div class="chips">
     <button class="chip" data-poi="toilets" aria-pressed="false">🚻 Bathrooms</button>
     <button class="chip" data-poi="atm" aria-pressed="false">🏧 ATMs</button>
-    <button class="chip" id="locate">📍 My location</button>
     <button class="chip" id="traffic" aria-pressed="false">🚦 Traffic</button>
     <button class="chip" id="street" aria-pressed="false">🚶 Street view</button>
-    <select id="lang" class="chip" aria-label="Language for place names">
-      <option value="">🌐 Default names</option>
-      <option value="local">Local language</option>
-      <option value="en">English</option><option value="es">Español</option><option value="fr">Français</option>
-      <option value="de">Deutsch</option><option value="it">Italiano</option><option value="pt">Português</option>
-      <option value="nl">Nederlands</option><option value="ru">Русский</option><option value="ar">العربية</option>
-      <option value="hi">हिन्दी</option><option value="th">ไทย</option><option value="vi">Tiếng Việt</option>
-      <option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option>
-    </select>
+    <button class="chip" id="vidBtn">🎥 Find from video</button>
   </div>
-  <div id="status" role="status"></div>
 
-  <details id="dirBox">
+  <div id="menu" class="card" hidden>
+    <label>Place names on the map
+      <select id="lang" class="field">
+        <option value="">Default</option>
+        <option value="local">Local language</option>
+        <option value="en">English</option><option value="es">Español</option><option value="fr">Français</option>
+        <option value="de">Deutsch</option><option value="it">Italiano</option><option value="pt">Português</option>
+        <option value="nl">Nederlands</option><option value="ru">Русский</option><option value="ar">العربية</option>
+        <option value="hi">हिन्दी</option><option value="th">ไทย</option><option value="vi">Tiếng Việt</option>
+        <option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option>
+      </select>
+    </label>
+    <button type="button" class="menuItem" data-open="vidBox">🎥 Find a location from a video</button>
+    <button type="button" class="menuItem" data-open="dirBox">➦ Directions</button>
+  </div>
+
+  <details id="dirBox" class="card">
     <summary>Directions</summary>
     <form id="dirForm">
-      <input id="from" placeholder="From (blank = my location)" aria-label="From">
-      <input id="to" placeholder="To" aria-label="To" required>
-      <select id="mode" aria-label="Travel mode">
+      <input id="from" class="field" placeholder="Your location" aria-label="From">
+      <input id="to" class="field" placeholder="Choose destination" aria-label="To" required>
+      <select id="mode" class="field" aria-label="Travel mode">
         <option value="car">🚗 Drive</option><option value="foot">🚶 Walk</option><option value="bike">🚲 Bike</option><option value="transit">🚆🚌 Train &amp; bus (fastest)</option><option value="train">🚆 Train only</option><option value="bus">🚌 Bus only</option>
       </select>
-      <button>Go</button>
-      <button type="button" id="clearRoute" class="chip">✕ Close directions</button>
+      <div class="row"><button class="primary">Get directions</button><button type="button" id="clearRoute" class="ghost">Close</button></div>
     </form>
     <div id="route"></div>
   </details>
 
-  <details id="vidBox">
-    <summary>Find location from a video</summary>
-    <p class="hint">Paste a TikTok / Instagram link (needs the helper running on your PC), or upload a video file.</p>
-    <input id="link" type="url" placeholder="https://www.tiktok.com/…" aria-label="TikTok or Instagram link">
-    <input type="file" id="vid" accept="video/*" aria-label="Video file">
-    <input id="caption" placeholder="Optional: caption, hashtags or location tag" aria-label="Caption">
-    <button id="vidGo" type="button">Find location</button>
+  <details id="vidBox" class="card">
+    <summary>Find a location from a video</summary>
+    <p class="hint">Paste a TikTok or Instagram link (needs the helper running on your PC), or upload a video.</p>
+    <input id="link" class="field" type="url" placeholder="https://www.tiktok.com/…" aria-label="TikTok or Instagram link">
+    <input type="file" id="vid" class="field" accept="video/*" aria-label="Video file">
+    <input id="caption" class="field" placeholder="Optional: caption, hashtags or location tag" aria-label="Caption">
+    <div class="row"><button id="vidGo" type="button" class="primary">Find location</button><button type="button" class="ghost" data-close="vidBox">Close</button></div>
     <div id="vidOut"></div>
   </details>
-</aside>
+</div>
+<button id="locate" aria-label="Show my location" title="Show my location">◎</button>
+<div id="status" role="status"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>

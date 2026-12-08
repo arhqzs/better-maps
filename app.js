@@ -533,3 +533,22 @@ $('vidGo').onclick = () => (async () => {
   vidOut(g ? `Couldn't place this video. ${esc(g.why)}` : aiError ? '⚠️ ' + esc(aiError)
     : 'No GPS tag, and the AI needs the helper running on your PC (start-helper.bat). You can also type the place name into the caption box.');
 })().catch(e => vidOut('⚠️ ' + esc(e.message)));
+
+// ---------- panels: menu, directions and video open one at a time under the search bar ----------
+const panels = ['menu', 'dirBox', 'vidBox'];
+function showPanel(id) {
+  for (const p of panels) {
+    const on = p === id && (p === 'menu' ? $(p).hidden : !$(p).open);
+    if (p === 'menu') $(p).hidden = !on; else $(p).open = on;
+  }
+  $('menuBtn').setAttribute('aria-expanded', !$('menu').hidden);
+}
+$('menuBtn').onclick = () => showPanel('menu');
+$('dirBtn').onclick = () => { showPanel('dirBox'); if ($('dirBox').open) $('to').focus(); };
+$('vidBtn').onclick = () => showPanel('vidBox');
+document.addEventListener('click', e => {
+  const open = e.target.closest('[data-open]'), close = e.target.closest('[data-close]');
+  if (open) showPanel(open.dataset.open);
+  if (close) $(close.dataset.close).open = false;
+});
+$('q').addEventListener('input', () => { if (!$('q').value) $('results').innerHTML = ''; });
