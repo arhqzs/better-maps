@@ -1,12 +1,14 @@
-"""Better Maps link helper: downloads a TikTok/Instagram video so the map page can locate it.
+"""Better Maps helper: downloads TikTok/Instagram videos and asks Claude (logged in on this PC) where a video was filmed.
 
 Listens only on this PC (127.0.0.1). Start it with start-helper.bat and leave the window open.
 """
+import base64
 import glob
 import json
 import mimetypes
 import os
 import shutil
+import subprocess
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlparse
@@ -59,6 +61,50 @@ def download(url, folder):
     return files[0], " ".join(p for p in parts if isinstance(p, str))
 
 
+LOCATION_SCHEMA = json.dumps({
+    "type": "object", "additionalProperties": False, "required": ["place", "lat", "lon", "confidence", "why"],
+    "properties": {"place": {"type": "string"}, "lat": {"type": "number"}, "lon": {"type": "number"},
+                   "confidence": {"type": "string", "enum": ["high", "medium", "low", "none"]}, "why": {"type": "string"}},
+})
+
+
+def find_claude():
+    # The Claude desktop app keeps Claude Code in a versioned folder that changes on every update.
+    hits = glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Claude-Data", "*", "claude-code", "*", "*", "claude.exe"))
+    return shutil.which("claude") or max(hits, key=os.path.getmtime, default=None)
+
+
+def locate(frames, caption):
+    exe = find_claude()
+    if not exe:
+        raise RuntimeError("Claude Code was not found on this PC")
+    with tempfile.TemporaryDirectory() as tmp:
+        names = []
+        for i, b64 in enumerate(frames[:6]):
+            names.append(f"frame{i + 1}.jpg")
+            with open(os.path.join(tmp, names[-1]), "wb") as f:
+                f.write(base64.b64decode(b64, validate=True))
+        prompt = (f"Look at the images {', '.join(names)} in the current folder. They are frames from one video"
+                  + (f'. The caption of the video is: "{caption[:1000]}"' if caption else "")
+                  + ". Work out where it was filmed from landmarks, signs, shop or restaurant names, language, "
+                    "architecture, terrain and vegetation. Give the most specific place you can (a venue or street "
+                    'if possible) and its coordinates. Use confidence "none" if you cannot tell.')
+        out = subprocess.run(
+            [exe, "-p", prompt, "--tools", "Read", "--allowedTools", "Read", "--output-format", "json",
+             "--no-session-persistence", "--json-schema", LOCATION_SCHEMA],
+            cwd=tmp, capture_output=True, text=True, encoding="utf-8", timeout=300)
+    try:
+        result = json.loads(out.stdout)
+    except ValueError:
+        raise RuntimeError(out.stderr.strip() or "Claude gave no answer")
+    if result.get("is_error"):
+        msg = str(result.get("result", ""))
+        if "login" in msg.lower():
+            msg = "Claude isn't logged in on this PC yet. Run login-claude.bat once, then try again."
+        raise RuntimeError(msg)
+    return result.get("structured_output") or json.loads(result["result"])
+
+
 class Handler(BaseHTTPRequestHandler):
     def send_cors(self):
         self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
@@ -84,12 +130,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_cors()
         self.end_headers()
 
+    def read_json(self, limit):
+        length = int(self.headers.get("Content-Length", 0))
+        if length > limit:
+            raise ValueError("request too large")
+        return json.loads(self.rfile.read(length))
+
     def do_POST(self):
-        if self.path != "/fetch" or not origin_ok(self.headers.get("Origin")):
+        if self.path not in ("/fetch", "/locate") or not origin_ok(self.headers.get("Origin")):
             return self.send_error(403)
+        if self.path == "/locate":
+            return self.handle_locate()
         try:
-            length = min(int(self.headers.get("Content-Length", 0)), 10_000)
-            url = json.loads(self.rfile.read(length))["url"].strip()
+            url = self.read_json(10_000)["url"].strip()
         except (ValueError, KeyError, TypeError, AttributeError):
             return self.fail(400, 'Send JSON like {"url": "https://..."}')
         if not allowed_url(url):
@@ -108,7 +161,28 @@ class Handler(BaseHTTPRequestHandler):
             with open(path, "rb") as f:
                 shutil.copyfileobj(f, self.wfile)
 
+    def handle_locate(self):
+        try:
+            data = self.read_json(30 * 2**20)
+            frames, caption = data["frames"], str(data.get("caption", ""))
+            if not isinstance(frames, list) or not frames:
+                raise ValueError("no frames")
+        except (ValueError, KeyError, TypeError):
+            return self.fail(400, 'Send JSON like {"frames": ["<base64 jpeg>"], "caption": "..."}')
+        try:
+            body = json.dumps(locate(frames, caption)).encode()
+        except subprocess.TimeoutExpired:
+            return self.fail(504, "Claude took too long to answer")
+        except Exception as e:  # missing Claude, not logged in, bad answer
+            return self.fail(502, str(e))
+        self.send_response(200)
+        self.send_cors()
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
 
 if __name__ == "__main__":
-    print(f"Better Maps link helper running on http://127.0.0.1:{PORT} - leave this window open.")
+    print(f"Better Maps helper running on http://127.0.0.1:{PORT} - leave this window open.")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

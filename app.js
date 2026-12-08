@@ -280,35 +280,6 @@ async function grabFrames(file, n = 4) {
   } finally { URL.revokeObjectURL(v.src); }
 }
 
-async function askClaude(frames, caption, apiKey) {
-  const { default: Anthropic } = await import('https://esm.sh/@anthropic-ai/sdk');
-  // The key is typed by the user and only ever sent to api.anthropic.com.
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
-  const res = await client.beta.messages.create({
-    model: 'claude-opus-5-5',
-    max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: {
-      effort: 'medium',
-      format: { type: 'json_schema', schema: {
-        type: 'object', additionalProperties: false, required: ['place', 'lat', 'lon', 'confidence', 'why'],
-        properties: { place: { type: 'string' }, lat: { type: 'number' }, lon: { type: 'number' },
-          confidence: { type: 'string', enum: ['high', 'medium', 'low', 'none'] }, why: { type: 'string' } } } },
-    },
-    messages: [{ role: 'user', content: [
-      ...frames.map(data => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })),
-      { type: 'text', text: `These are frames from one video${caption ? `. Its caption/hashtags: "${caption}"` : ''}. ` +
-        'Work out where it was filmed from landmarks, signs, shop names, language, architecture, terrain and vegetation. ' +
-        'Give the most specific place you can (a venue or street if possible) and its coordinates. Use confidence "none" if you cannot tell.' },
-    ] }],
-  });
-  if (res.stop_reason === 'refusal') throw new Error('The AI declined to analyse this video');
-  const text = res.content.find(b => b.type === 'text')?.text;
-  if (!text) throw new Error('The AI returned no answer');
-  return JSON.parse(text);
-}
-
 const HELPER = 'http://127.0.0.1:8765';
 async function fetchLink(url) {
   vidOut('Downloading the video through the helper on your PC…');
@@ -324,8 +295,28 @@ async function fetchLink(url) {
   return new File([await r.blob()], 'video', { type: r.headers.get('content-type') || 'video/mp4' });
 }
 
+// AI runs through Claude logged in on the user's PC (via the helper), so no API key is needed.
+async function askHelperAI(frames, caption) {
+  let r;
+  try {
+    r = await fetch(HELPER + '/locate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ frames, caption }) });
+  } catch {
+    return null; // helper not running (e.g. on a phone)
+  }
+  if (!r.ok) throw new Error(await r.text() || 'AI lookup failed');
+  return r.json();
+}
+
+// Free fallback: search the place named in the caption ("📍 Name" tag first, else a short caption).
+async function captionSearch(caption) {
+  const tag = caption.match(/📍\s*([^\n#@]{3,80})/u)?.[1].trim();
+  const q = tag || (caption.length <= 60 ? caption : '');
+  if (!q) return null;
+  const [hit] = await geocode(q);
+  return hit && { place: hit.display_name, lat: +hit.lat, lon: +hit.lon, why: `Best match for "${q}" from the caption` };
+}
+
 const vidOut = html => ($('vidOut').innerHTML = html);
-$('apiKey').value = localStorage.getItem('apiKey') || '';
 
 function showFound(ll, name, note) {
   searchLayer.clearLayers();
@@ -341,11 +332,14 @@ $('vidGo').onclick = () => (async () => {
   vidOut('Checking the video for a GPS tag…');
   const gps = await gpsFromFile(file);
   if (gps) return showFound(gps, 'Where this video was recorded', 'Exact GPS location saved by the camera');
-  const key = $('apiKey').value.trim();
-  if (!key) return vidOut('No GPS tag in this video (TikTok and Instagram remove it). Add an Anthropic API key above to let AI recognise the place.');
-  localStorage.setItem('apiKey', key);
-  vidOut('No GPS tag. Asking AI to recognise the place…');
-  const g = await askClaude(await grabFrames(file), $('caption').value.trim(), key);
-  if (g.confidence === 'none' || !isFinite(g.lat) || !isFinite(g.lon)) return vidOut(`Couldn't place this video. ${esc(g.why)}`);
-  showFound([g.lat, g.lon], g.place, `AI guess, ${g.confidence} confidence: ${g.why}`);
+  const caption = $('caption').value.trim();
+  vidOut('No GPS tag. Asking AI to recognise the place (can take up to a minute)…');
+  let g = null, aiError = '';
+  try { g = await askHelperAI(await grabFrames(file), caption); } catch (e) { aiError = e.message; }
+  if (g && g.confidence !== 'none' && isFinite(g.lat) && isFinite(g.lon))
+    return showFound([g.lat, g.lon], g.place, `AI guess, ${g.confidence} confidence: ${g.why}`);
+  const c = caption && await captionSearch(caption);
+  if (c) return showFound([c.lat, c.lon], c.place, c.why);
+  vidOut(g ? `Couldn't place this video. ${esc(g.why)}` : aiError ? '⚠️ ' + esc(aiError)
+    : 'No GPS tag, and the AI needs the helper running on your PC (start-helper.bat). You can also type the place name into the caption box.');
 })().catch(e => vidOut('⚠️ ' + esc(e.message)));
