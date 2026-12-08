@@ -454,7 +454,8 @@ function saveMenu(b) {
 function renderSaved() {
   $('savedList').innerHTML = (saved.length ? '' : '<p class="hint">No saved places yet. Open any place and tap 🔖 Save.</p>') + Object.entries(LISTS).map(([k, l]) => {
     const items = saved.map((s, i) => [s, i]).filter(([s]) => s.list === k);
-    const del = custom[k] ? ` <button class="ghost" data-dellist="${k}" aria-label="Delete list ${esc(l.label)}" title="Delete list">🗑</button>` : '';
+    const del = custom[k] ? ` <button class="ghost" data-renlist="${k}" aria-label="Rename list ${esc(l.label)}" title="Rename list">✏️</button>` +
+      ` <button class="ghost" data-dellist="${k}" aria-label="Delete list ${esc(l.label)}" title="Delete list">🗑</button>` : '';
     return items.length || custom[k] ? `<p class="resHead">${l.icon} ${esc(l.label)} · ${items.length}${del}</p>` + items.map(([s, i]) =>
       `<div data-saved="${i}"><span><b>${esc(s.name)}</b><small>${esc(s.kind)}</small></span>` +
       `<button class="ghost" data-unsave="${i}" aria-label="Remove ${esc(s.name)}" title="Remove">✕</button></div>`).join('') : '';
@@ -477,6 +478,15 @@ document.addEventListener('click', e => {
     sb.closest('.place').querySelector('.saveMenu').remove();
     saveMenu(sb);
     return sb.closest('.place').querySelector(`[data-list="${id}"]`).click(); // save this place to the new list straight away
+  }
+  const rl = e.target.closest('[data-renlist]');
+  if (rl) {
+    const k = rl.dataset.renlist, l = LISTS[k];
+    const t = prompt('Rename list (start with an emoji to change its icon)', l.icon === '📌' ? l.label : `${l.icon} ${l.label}`);
+    if (!t?.trim()) return;
+    Object.assign(l, parseListName(t)); // LISTS[k] and custom[k] are the same object
+    storeLists(); drawSaved(); renderSaved();
+    return status('List renamed');
   }
   if (dl) {
     const k = dl.dataset.dellist, n = saved.filter(s => s.list === k).length;
