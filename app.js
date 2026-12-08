@@ -105,21 +105,30 @@ map.on('contextmenu', e => run(async () => {
 // ---------- description & photos for any place popup (Wikipedia + Wikimedia Commons) ----------
 const wikiApi = (host, params) =>
   fetch(`https://${host}/w/api.php?format=json&origin=*&${new URLSearchParams(params)}`).then(r => r.json());
-const norm = s => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
+const words = s => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+// Does a Wikipedia title name this place? Most title words must be in the name, and a long name must share several words,
+// so "Osaka" alone doesn't match "Osaka Tonkatsu, Dotonbori main store…".
+function titleMatches(title, name) {
+  const t = words(title), n = words(name);
+  if (!t.length || !n.length) return false;
+  return t.filter(w => n.includes(w)).length / t.length >= 0.5 && (n.length <= 4 || n.filter(w => t.includes(w)).length / n.length >= 0.3);
+}
+console.assert(titleMatches('Eiffel Tower', 'Tour Eiffel') && titleMatches('Louvre', 'Musée du Louvre'), 'title match');
+console.assert(!titleMatches('Osaka', 'Osaka Tonkatsu (大阪とんかつ), Dotonbori main store, 1-1-10 Sennichimae, Chuo-ku, Osaka'), 'title no match');
 
 async function placeInfoHtml(name, [lat, lon]) {
   const coord = `${lat}|${lon}`;
   const [wiki, commons] = await Promise.all([
-    wikiApi(`${lang && lang !== 'local' ? lang : 'en'}.wikipedia.org`, { action: 'query', generator: 'geosearch',
-      ggscoord: coord, ggsradius: 10000, ggslimit: 20, prop: 'extracts|pageimages|info', inprop: 'url',
+    // Wikipedia's own search, limited to articles near the place, ranks the right article first.
+    wikiApi(`${lang && lang !== 'local' ? lang : 'en'}.wikipedia.org`, { action: 'query', generator: 'search',
+      gsrsearch: `${name} nearcoord:3km,${lat},${lon}`, gsrlimit: 5, prop: 'extracts|pageimages|info', inprop: 'url',
       exintro: 1, explaintext: 1, exsentences: 3, exlimit: 20, piprop: 'thumbnail', pithumbsize: 400 }).catch(() => ({})),
     wikiApi('commons.wikimedia.org', { action: 'query', generator: 'geosearch', ggsnamespace: 6,
       ggscoord: coord, ggsradius: 150, ggslimit: 6, prop: 'imageinfo', iiprop: 'url', iiurlwidth: 300 }).catch(() => ({})),
   ]);
   // Only trust an article whose title matches the place name; nearby articles about other things would mislead.
-  const n = norm(name);
-  const page = n.length >= 3 && Object.values(wiki.query?.pages ?? {})
-    .filter(p => p.extract && (norm(p.title).includes(n) || n.includes(norm(p.title))))
+  const page = Object.values(wiki.query?.pages ?? {})
+    .filter(p => p.extract && titleMatches(p.title, name))
     .sort((a, b) => a.index - b.index)[0];
   const photos = Object.values(commons.query?.pages ?? {})
     .filter(p => /\.(jpe?g|png|webp)$/i.test(p.title) && p.imageinfo?.[0]?.thumburl).map(p => p.imageinfo[0]);
@@ -318,11 +327,14 @@ async function captionSearch(caption) {
 
 const vidOut = html => ($('vidOut').innerHTML = html);
 
-function showFound(ll, name, note) {
+function showFound(ll, name, note, photos = []) {
+  // Photos of the place that the AI matched against the video, so the user can compare too.
+  const pics = photos.length ? '<p class="hint">Photos of this place that matched the video:</p><div class="photos">' +
+    photos.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Matched photo" referrerpolicy="no-referrer" loading="lazy"></a>`).join('') + '</div>' : '';
   searchLayer.clearLayers();
-  L.marker(ll).bindPopup(popupHtml(name, ll, esc(note))).addTo(searchLayer).openPopup();
+  L.marker(ll).bindPopup(popupHtml(name, ll, esc(note) + pics)).addTo(searchLayer).openPopup();
   map.flyTo(ll, 16);
-  vidOut(`<p>📍 <b>${esc(name)}</b><br><small>${esc(note)}</small></p>`);
+  vidOut(`<p>📍 <b>${esc(name)}</b><br><small>${esc(note)}</small></p>${pics}`);
 }
 
 $('vidGo').onclick = () => (async () => {
@@ -333,11 +345,11 @@ $('vidGo').onclick = () => (async () => {
   const gps = await gpsFromFile(file);
   if (gps) return showFound(gps, 'Where this video was recorded', 'Exact GPS location saved by the camera');
   const caption = $('caption').value.trim();
-  vidOut('No GPS tag. Asking AI to recognise the place (can take 1–2 minutes)…');
+  vidOut('No GPS tag. Asking AI to recognise the place (searches the web and compares photos, can take 1–3 minutes)…');
   let g = null, aiError = '';
   try { g = await askHelperAI(await grabFrames(file, 8), caption); } catch (e) { aiError = e.message; }
   if (g && g.confidence !== 'none' && isFinite(g.lat) && isFinite(g.lon))
-    return showFound([g.lat, g.lon], g.place, `AI guess, ${g.confidence} confidence: ${g.why}`);
+    return showFound([g.lat, g.lon], g.place, `AI guess, ${g.confidence} confidence: ${g.why}`, g.matched_photos || []);
   const c = caption && await captionSearch(caption);
   if (c) return showFound([c.lat, c.lon], c.place, c.why);
   vidOut(g ? `Couldn't place this video. ${esc(g.why)}` : aiError ? '⚠️ ' + esc(aiError)
