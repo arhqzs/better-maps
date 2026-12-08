@@ -196,7 +196,8 @@ const clock = (iso, tz) => new Date(iso).toLocaleTimeString([], { hour: '2-digit
 const lineNameCache = new Map();
 function lineName(leg) {
   const short = leg.routeShortName;
-  if (short && !/^\d{5,}$/.test(short)) return short.length <= 3 ? `Line ${short}` : short;
+  const bus = ['BUS', 'COACH'].includes(leg.mode);
+  if (short && !/^\d{5,}$/.test(short)) return short.length <= (bus ? 5 : 3) ? `${bus ? 'Bus' : 'Line'} ${short}` : short;
   if (leg.routeLongName) return leg.routeLongName;
   const fallback = leg.agencyName || 'Line';
   const color = (leg.routeColor || '').toUpperCase();
@@ -226,13 +227,20 @@ function lineName(leg) {
   return lineNameCache.get(key);
 }
 
-async function transitRoute(a, b, mine) {
+// Directions modes served by the transit router, and which vehicles each may use ('' = any).
+const TRANSIT_MODES = { transit: '', train: 'RAIL,SUBWAY,TRAM,FUNICULAR', bus: 'BUS' };
+
+async function transitRoute(a, b, mine, mode) {
   const language = lang && lang !== 'local' ? lang : navigator.language.slice(0, 2);
-  const r = await fetch(`https://api.transitous.org/api/v5/plan?fromPlace=${a[0]},${a[1]}&toPlace=${b[0]},${b[1]}&numItineraries=3&language=${language}`);
-  if (!r.ok) throw new Error('The train route service is busy, try again in a moment');
-  const its = (await r.json()).itineraries ?? [];
+  const only = TRANSIT_MODES[mode] ? `&transitModes=${TRANSIT_MODES[mode]}` : '';
+  const r = await fetch(`https://api.transitous.org/api/v5/plan?fromPlace=${a[0]},${a[1]}&toPlace=${b[0]},${b[1]}&numItineraries=3&language=${language}${only}`);
+  if (!r.ok) throw new Error('The route service is busy, try again in a moment');
+  // Drop routes slower than walking there (e.g. a long-distance bus detour when a city's buses aren't in the data).
+  const walkSecs = Math.max(L.latLng(a).distanceTo(b) * 1.3 / 1.25, 1200);
+  const its = ((await r.json()).itineraries ?? []).filter(i => i.duration <= walkSecs);
   if (mine !== routeSeq) return;
-  if (!its.length) throw new Error('No train or transit route found between these places');
+  const what = { transit: 'train or transit', train: 'train', bus: 'bus' }[mode];
+  if (!its.length) throw new Error(`No useful ${what} route found between these places (the timetable data may not cover this area)`);
   // Earliest arrival, then fewest changes.
   const it = [...its].sort((x, y) => Date.parse(x.endTime) - Date.parse(y.endTime) || x.transfers - y.transfers)[0];
   const transitLegs = it.legs.filter(l => !['WALK', 'BIKE', 'CAR'].includes(l.mode));
@@ -283,7 +291,7 @@ async function route() {
   const mine = ++routeSeq;
   status('Finding route…');
   const [a, b] = await Promise.all([resolve($('from')), resolve($('to'))]);
-  if ($('mode').value === 'transit') return transitRoute(a, b, mine);
+  if (TRANSIT_MODES[$('mode').value] !== undefined) return transitRoute(a, b, mine, $('mode').value);
   const url = `https://routing.openstreetmap.de/routed-${$('mode').value}/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson&steps=true`;
   const j = await (await fetch(url)).json();
   if (mine !== routeSeq) return;
