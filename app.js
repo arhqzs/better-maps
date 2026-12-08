@@ -11,8 +11,30 @@ L.control.zoom({ position: 'bottomright' }).addTo(map);
 const streets = L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/liberty',
   attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles © OpenStreetMap contributors' }).addTo(map);
 const gl = streets.getMaplibreMap();
-const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imagery © Esri' });
-L.control.layers({ Map: streets, Satellite: satellite }, null, { position: 'bottomright' }).addTo(map);
+map.createPane('sat').style.zIndex = 150; // under the vector map's labels
+const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { pane: 'sat', maxZoom: 19, attribution: 'Imagery © Esri' });
+// Satellite keeps the vector map on top with only its labels and icons showing (like Google's satellite view),
+// so names stay clickable and in the chosen language.
+const mapOnly = L.layerGroup();
+L.control.layers({ Map: mapOnly.addTo(map), Satellite: satellite }, null, { position: 'bottomright' }).addTo(map);
+const hybridPaint = {}, hybridVis = {}; // original label colours and layer visibility, restored when going back to the map
+function applySatellite() {
+  if (!gl.isStyleLoaded()) return;
+  const sat = map.hasLayer(satellite);
+  for (const l of gl.getStyle().layers) {
+    if (l.type !== 'symbol') {
+      hybridVis[l.id] ??= l.layout?.visibility ?? 'visible';
+      gl.setLayoutProperty(l.id, 'visibility', sat ? 'none' : hybridVis[l.id]);
+      continue;
+    }
+    if (!JSON.stringify(l.layout?.['text-field'] ?? '').includes('"name')) continue; // road-number shields keep their colours
+    hybridPaint[l.id] ??= ['text-color', 'text-halo-color'].map(k => gl.getPaintProperty(l.id, k));
+    gl.setPaintProperty(l.id, 'text-color', sat ? '#fff' : hybridPaint[l.id][0]);
+    gl.setPaintProperty(l.id, 'text-halo-color', sat ? 'rgba(0,0,0,.75)' : hybridPaint[l.id][1]);
+  }
+}
+gl.on('load', applySatellite);
+map.on('baselayerchange', applySatellite);
 L.control.scale({ position: 'bottomleft' }).addTo(map);
 
 const searchLayer = L.layerGroup().addTo(map);
@@ -552,3 +574,16 @@ document.addEventListener('click', e => {
   if (close) $(close.dataset.close).open = false;
 });
 $('q').addEventListener('input', () => { if (!$('q').value) $('results').innerHTML = ''; });
+
+// ---------- travel mode icons (Drive / Transit / Walk / Bike), like Google's ----------
+document.querySelector('#dirForm').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]');
+  if (!b) return;
+  const mode = b.dataset.mode, transit = TRANSIT_MODES[mode] !== undefined;
+  $('mode').value = mode;
+  document.querySelectorAll('.modes [data-mode]').forEach(x =>
+    x.setAttribute('aria-checked', x.dataset.mode === mode || (transit && x.dataset.mode === 'transit')));
+  document.querySelectorAll('.submodes [data-mode]').forEach(x => x.setAttribute('aria-pressed', x.dataset.mode === mode));
+  document.querySelector('.submodes').hidden = !transit;
+  if ($('to').value && $('route').innerHTML) run(route); // a route is showing: switch it straight away
+});

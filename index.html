@@ -43,6 +43,14 @@
   .field { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #dadce0; border-radius: 8px; margin-bottom: 8px; background: #fff; }
   .field:focus { outline: 2px solid #1a73e8; border-color: transparent; }
   .row { display: flex; gap: 8px; }
+  .modes { display: flex; justify-content: space-around; margin: 0 0 12px; }
+  .modes button { display: flex; flex-direction: column; align-items: center; gap: 2px; border: none; background: none;
+    font-size: 20px; padding: 6px 14px; border-radius: 18px; color: #5f6368; filter: grayscale(1); opacity: .75; }
+  .modes button span { font-size: 12px; }
+  .modes button:hover { background: #f1f3f4; }
+  .modes button[aria-checked="true"] { background: #e8f0fe; color: #1967d2; filter: none; opacity: 1; }
+  .submodes { display: flex; gap: 6px; margin: -4px 0 12px; } .submodes[hidden] { display: none; }
+  .submodes .chip { height: 28px; font-size: 13px; padding: 0 12px; }
   .primary { border: none; background: #1a73e8; color: #fff; border-radius: 20px; padding: 9px 20px; font-weight: 500; }
   .primary:hover { background: #1765cc; }
   .ghost { border: none; background: none; color: #1a73e8; border-radius: 20px; padding: 9px 14px; font-weight: 500; }
@@ -113,9 +121,18 @@
     <form id="dirForm">
       <input id="from" class="field" placeholder="Your location" aria-label="From">
       <input id="to" class="field" placeholder="Choose destination" aria-label="To" required>
-      <select id="mode" class="field" aria-label="Travel mode">
-        <option value="car">🚗 Drive</option><option value="foot">🚶 Walk</option><option value="bike">🚲 Bike</option><option value="transit">🚆🚌 Train &amp; bus (fastest)</option><option value="train">🚆 Train only</option><option value="bus">🚌 Bus only</option>
-      </select>
+      <div class="modes" role="radiogroup" aria-label="Travel mode">
+        <button type="button" data-mode="car" role="radio" aria-checked="true" title="Driving">🚗<span>Drive</span></button>
+        <button type="button" data-mode="transit" role="radio" aria-checked="false" title="Transit">🚆<span>Transit</span></button>
+        <button type="button" data-mode="foot" role="radio" aria-checked="false" title="Walking">🚶<span>Walk</span></button>
+        <button type="button" data-mode="bike" role="radio" aria-checked="false" title="Cycling">🚲<span>Bike</span></button>
+      </div>
+      <div class="submodes" hidden>
+        <button type="button" class="chip" data-mode="transit" aria-pressed="true">Any</button>
+        <button type="button" class="chip" data-mode="train" aria-pressed="false">🚆 Train only</button>
+        <button type="button" class="chip" data-mode="bus" aria-pressed="false">🚌 Bus only</button>
+      </div>
+      <input type="hidden" id="mode" value="car">
       <div class="row"><button class="primary">Get directions</button><button type="button" id="clearRoute" class="ghost">Close</button></div>
     </form>
     <div id="route"></div>
