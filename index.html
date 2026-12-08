@@ -25,6 +25,11 @@
   #results div { padding: 6px 4px; cursor: pointer; border-bottom: 1px solid #f1f1f1; font-size: 14px; }
   #results div:hover { background: #f8f9fa; }
   #route ol { padding-left: 20px; font-size: 14px; }
+  .legs { list-style: none; padding: 0; font-size: 14px; }
+  .legs > li { margin-bottom: 10px; border-left: 4px solid #dadce0; padding-left: 8px; }
+  .line { display: inline-block; padding: 1px 8px; border-radius: 4px; font-weight: 600; font-size: 13px; }
+  .legs details { margin: 2px 0; } .legs summary { font-weight: normal; margin: 0; color: #1a73e8; }
+  .legs details ol { margin: 4px 0; color: #5f6368; }
   #status { font-size: 13px; color: #5f6368; min-height: 1em; }
   .hint { font-size: 13px; color: #5f6368; margin: 0 0 6px; }
   .poi { font-size: 18px; line-height: 28px; text-align: center; background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
@@ -66,7 +71,7 @@
       <input id="from" placeholder="From (blank = my location)" aria-label="From">
       <input id="to" placeholder="To" aria-label="To" required>
       <select id="mode" aria-label="Travel mode">
-        <option value="car">🚗 Drive</option><option value="foot">🚶 Walk</option><option value="bike">🚲 Bike</option>
+        <option value="car">🚗 Drive</option><option value="foot">🚶 Walk</option><option value="bike">🚲 Bike</option><option value="transit">🚆 Train &amp; transit</option>
       </select>
       <button>Go</button>
       <button type="button" id="clearRoute" class="chip">✕ Close directions</button>

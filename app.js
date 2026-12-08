@@ -167,11 +167,123 @@ async function resolve(input) {
   return [+hit.lat, +hit.lon];
 }
 
+// ---------- train & transit directions (Transitous, free community transit router) ----------
+// Encoded polyline -> [lat, lon] points. Uses plain arithmetic because precision-7 numbers overflow 32-bit bit ops.
+function decodePolyline(str, precision = 5) {
+  const f = 10 ** precision, pts = [];
+  let i = 0, lat = 0, lon = 0;
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let result = 0, shift = 0, b;
+      do { b = str.charCodeAt(i++) - 63; result += (b & 31) * 2 ** shift; shift += 5; } while (b >= 32);
+      const d = result % 2 ? -(result + 1) / 2 : result / 2;
+      if (k) lon += d; else lat += d;
+    }
+    pts.push([lat / f, lon / f]);
+  }
+  return pts;
+}
+console.assert(JSON.stringify(decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@')) === '[[38.5,-120.2],[40.7,-120.95],[43.252,-126.453]]', 'polyline');
+
+const MODE_ICON = { SUBWAY: '🚇', METRO: '🚇', TRAM: '🚊', BUS: '🚌', COACH: '🚌', FERRY: '⛴️', AERIAL_LIFT: '🚡', FUNICULAR: '🚞' };
+// Some feeds send station names in capitals ("NAMBA"); show them as "Namba".
+const niceName = s => s && s === s.toUpperCase() && /[A-Z]/.test(s) ? s.toLowerCase().replace(/(^|[\s(\-/])\p{L}/gu, c => c.toUpperCase()) : s || '';
+const placeName = p => p.name === 'START' ? 'your start' : p.name === 'END' ? 'your destination' : niceName(p.name);
+const clock = (iso, tz) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(tz && { timeZone: tz }) });
+
+// Some feeds give a line an internal number instead of its name; then look the line up in Wikidata by its official
+// colour, choosing the line run by the train's operator (one colour can belong to several lines).
+const lineNameCache = new Map();
+function lineName(leg) {
+  const short = leg.routeShortName;
+  if (short && !/^\d{5,}$/.test(short)) return short.length <= 3 ? `Line ${short}` : short;
+  if (leg.routeLongName) return leg.routeLongName;
+  const fallback = leg.agencyName || 'Line';
+  const color = (leg.routeColor || '').toUpperCase();
+  if (!/^[0-9A-F]{6}$/.test(color)) return fallback;
+  const want = lang && /^[a-z]{2}$/.test(lang) ? lang : 'en';
+  const key = `line:${color}@${fallback}@${want}`;
+  const saved = localStorage.getItem(key);
+  if (saved) return saved;
+  if (!lineNameCache.has(key)) lineNameCache.set(key, (async () => {
+    const q = `SELECT ?line ?name ?en ?op WHERE { ?line wdt:P465 ?c. FILTER(UCASE(?c) = "${color}")
+      OPTIONAL { ?line wdt:P137|wdt:P127 ?o. ?o rdfs:label ?op. }
+      OPTIONAL { ?line rdfs:label ?name FILTER(LANG(?name) = "${want}") }
+      OPTIONAL { ?line rdfs:label ?en FILTER(LANG(?en) = "en") } } LIMIT 300`;
+    const j = await (await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q))).json();
+    const lines = new Map(), byOperator = new Set();
+    for (const b of j.results.bindings) {
+      const name = b.name?.value || b.en?.value;
+      if (!name) continue;
+      lines.set(b.line.value, name);
+      if (b.op?.value.toLowerCase() === fallback.toLowerCase()) byOperator.add(b.line.value);
+    }
+    const pick = byOperator.size === 1 ? [...byOperator][0] : lines.size === 1 ? [...lines.keys()][0] : null;
+    if (!pick) return fallback;
+    localStorage.setItem(key, lines.get(pick)); // remember, so each line is only looked up once
+    return lines.get(pick);
+  })().catch(() => fallback));
+  return lineNameCache.get(key);
+}
+
+async function transitRoute(a, b, mine) {
+  const language = lang && lang !== 'local' ? lang : navigator.language.slice(0, 2);
+  const r = await fetch(`https://api.transitous.org/api/v5/plan?fromPlace=${a[0]},${a[1]}&toPlace=${b[0]},${b[1]}&numItineraries=3&language=${language}`);
+  if (!r.ok) throw new Error('The train route service is busy, try again in a moment');
+  const its = (await r.json()).itineraries ?? [];
+  if (mine !== routeSeq) return;
+  if (!its.length) throw new Error('No train or transit route found between these places');
+  // Earliest arrival, then fewest changes.
+  const it = [...its].sort((x, y) => Date.parse(x.endTime) - Date.parse(y.endTime) || x.transfers - y.transfers)[0];
+  const transitLegs = it.legs.filter(l => !['WALK', 'BIKE', 'CAR'].includes(l.mode));
+  // Line names that need a (sometimes slow) lookup are shown as the operator first and filled in when they arrive.
+  const names = transitLegs.map(lineName);
+
+  routeLayer.clearLayers();
+  const bounds = L.latLngBounds([a, b]);
+  const items = [];
+  for (const leg of it.legs) {
+    const t = transitLegs.indexOf(leg);
+    // Train legs are drawn through their stations: some feeds' track shapes contain stray branches.
+    const pts = t < 0 ? decodePolyline(leg.legGeometry.points, leg.legGeometry.precision)
+      : [leg.from, ...(leg.intermediateStops ?? []), leg.to].map(s => [s.lat, s.lon]);
+    pts.forEach(p => bounds.extend(p));
+    if (t < 0) {
+      L.polyline(pts, { color: '#5f6368', weight: 4, dashArray: '4 8' }).addTo(routeLayer);
+      if (leg.duration >= 60) items.push(`<li>🚶 Walk ${fmtTime(leg.duration)}${leg.distance ? ` (${fmtDist(leg.distance)})` : ''} to <b>${esc(placeName(leg.to))}</b></li>`);
+      continue;
+    }
+    const color = '#' + (leg.routeColor || '1a73e8'), text = '#' + (leg.routeTextColor || 'ffffff');
+    L.polyline(pts, { color, weight: 7 }).addTo(routeLayer);
+    for (const s of [leg.from, leg.to]) L.circleMarker([s.lat, s.lon], { radius: 6, color, fillColor: '#fff', fillOpacity: 1, weight: 3 }).bindTooltip(niceName(s.name)).addTo(routeLayer);
+    const stops = leg.intermediateStops ?? [], rides = stops.length + 1;
+    const platform = leg.from.track ? `, platform ${esc(leg.from.track)}` : '';
+    items.push(`<li style="border-color:${color}">
+      <span class="line" style="background:${color};color:${text}">${MODE_ICON[leg.mode] ?? '🚆'} <span data-line="${t}">${esc(typeof names[t] === 'string' ? names[t] : leg.agencyName || 'Line')}</span></span>
+      ${leg.headsign ? `toward ${esc(niceName(leg.headsign))}` : ''}
+      <br>Get on at <b>${esc(niceName(leg.from.name))}</b>${platform} · ${clock(leg.startTime, leg.from.tz)}
+      <details><summary>Ride ${rides} stop${rides === 1 ? '' : 's'} (${fmtTime(leg.duration)})</summary>
+        <ol>${stops.map(s => `<li>${esc(niceName(s.name))}</li>`).join('')}<li><b>${esc(niceName(leg.to.name))}</b></li></ol></details>
+      Get off at <b>${esc(niceName(leg.to.name))}</b> · ${clock(leg.endTime, leg.to.tz)}</li>`);
+  }
+  L.marker(a).addTo(routeLayer); L.marker(b).addTo(routeLayer);
+  map.fitBounds(bounds, { padding: [40, 40] });
+  const changes = it.transfers === 0 ? 'no changes' : `${it.transfers} change${it.transfers === 1 ? '' : 's'}`;
+  $('route').innerHTML = `<p><b>${fmtTime(it.duration)}</b> · ${changes} · leave ${clock(it.startTime, it.legs[0].from.tz)}, arrive ${clock(it.endTime, it.legs.at(-1).to.tz)}</p>` +
+    `<ul class="legs">${items.join('')}</ul><p class="hint">Times are from published timetables. Route data: Transitous.</p>`;
+  status('');
+  names.forEach((n, t) => typeof n !== 'string' && n.then(name => {
+    const el = mine === routeSeq && $('route').querySelector(`[data-line="${t}"]`);
+    if (el) el.textContent = name;
+  }));
+}
+
 let routeSeq = 0; // bumped by Close so a route still loading is dropped
 async function route() {
   const mine = ++routeSeq;
   status('Finding route…');
   const [a, b] = await Promise.all([resolve($('from')), resolve($('to'))]);
+  if ($('mode').value === 'transit') return transitRoute(a, b, mine);
   const url = `https://routing.openstreetmap.de/routed-${$('mode').value}/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson&steps=true`;
   const j = await (await fetch(url)).json();
   if (mine !== routeSeq) return;
