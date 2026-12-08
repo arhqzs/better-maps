@@ -86,7 +86,11 @@ def locate(frames, caption):
                 f.write(base64.b64decode(b64, validate=True))
         prompt = (f"Look at the images {', '.join(names)} in the current folder. They are frames from one video"
                   + (f'. The caption of the video is: "{caption[:1000]}"' if caption else "")
-                  + ". Work out where it was filmed from landmarks, signs, shop or restaurant names, language, "
+                  + ". Social media videos usually have text added by the creator: a title or label over the video "
+                    "and a pin or 📍 tag. Read every bit of on-screen text first. A title like that is normally the "
+                    "exact name of the restaurant, shop or venue, even when it is spelled loosely or romanised oddly, "
+                    "and the 📍 tag is its area. Search the web for that exact name in that area first, and only look "
+                    "elsewhere if nothing with that name exists. Then work out where it was filmed from landmarks, signs, shop or restaurant names, language, "
                     "architecture, terrain and vegetation. Give the most specific place you can (a venue or street "
                     'if possible) and its coordinates. If the clues point to a specific restaurant, shop or venue, use web '
                     'search to identify it by name and get its real address and coordinates; only name a venue the '
