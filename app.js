@@ -198,6 +198,9 @@ async function geocode(q) {
 
 $('searchForm').onsubmit = e => {
   e.preventDefault();
+  const k = catFor($('q').value);
+  if (k) return setCat(k);
+  if (cat) setCat(null);
   run(async () => {
     const hits = await geocode($('q').value);
     $('results').innerHTML = hits.length ? '' : '<div>No results</div>';
@@ -489,6 +492,75 @@ document.querySelectorAll('[data-poi]').forEach(btn => btn.onclick = () => {
 });
 map.on('moveend', () => Object.keys(POI).forEach(k => POI[k].active && run(() => loadPoi(k))));
 
+// ---------- place types: restaurants, shopping, things to do… (from the map's own data, so it's instant) ----------
+const CATS = {
+  food: { label: 'Restaurants', icon: '🍴', color: '#e8710a', classes: ['restaurant', 'fast_food'],
+    words: 'restaurants?|food|places to eat|eat|dinner|lunch|breakfast' },
+  coffee: { label: 'Coffee', icon: '☕', color: '#e8710a', classes: ['cafe', 'bakery', 'ice_cream'], words: 'coffee|caf[eé]s?|bakery|bakeries' },
+  sights: { label: 'Things to do', icon: '📸', color: '#12b5cb',
+    classes: ['attraction', 'museum', 'monument', 'castle', 'zoo', 'aquarium', 'theatre', 'viewpoint', 'stadium', 'art_gallery'],
+    minor: ['artwork', 'gallery', 'art'], // statues, murals and art shops: listed after the real sights
+    words: 'sight ?seeing|sights|things to do|attractions?|museums?|landmarks?|tourist spots?' },
+  shopping: { label: 'Shopping', icon: '🛍️', color: '#1a73e8', classes: ['shop', 'clothing_store', 'grocery', 'alcohol_shop'],
+    words: 'shop(s|ping)?|stores?|malls?' },
+  hotels: { label: 'Hotels', icon: '🛏️', color: '#d01884', classes: ['lodging'], words: 'hotels?|hostels?|places to stay|lodging' },
+  bars: { label: 'Bars', icon: '🍸', color: '#9334e6', classes: ['bar', 'beer'], words: 'bars?|pubs?|drinks|nightlife' },
+  parks: { label: 'Parks', icon: '🌳', color: '#188038', classes: ['park', 'garden'], words: 'parks?|gardens?' },
+  gas: { label: 'Gas', icon: '⛽', color: '#5f6368', classes: ['fuel'], words: 'gas( stations?)?|petrol|fuel' },
+};
+// A typed search is a place type only when the whole search is that, so "Hotel de Ville" still finds the building.
+const catFor = q => Object.keys(CATS).find(k =>
+  new RegExp(`^(${CATS[k].words})( near me| nearby| around here| near here)?$`, 'i').test(q.trim()));
+console.assert(catFor('Restaurants near me') === 'food' && catFor('things to do') === 'sights' && !catFor('Hotel de Ville'), 'catFor');
+
+let cat = null;
+const catLayer = L.layerGroup().addTo(map);
+let catHits = [];
+function showCat() {
+  if (!cat) return;
+  const c = CATS[cat], b = map.getBounds();
+  const from = here && b.contains(here) ? L.latLng(here) : map.getCenter();
+  const seen = new Set();
+  catHits = [];
+  for (const f of gl.querySourceFeatures('openmaptiles', { sourceLayer: 'poi' })) {
+    const p = f.properties;
+    if (!p.name || !(c.classes.includes(p.class) || c.classes.includes(p.subclass)) || p.subclass === 'charging_station') continue;
+    const [lon, lat] = f.geometry.coordinates;
+    const key = `${p.name}|${lat.toFixed(4)}|${lon.toFixed(4)}`; // the same place appears in several map tiles
+    if (!b.contains([lat, lon]) || seen.has(key)) continue;
+    seen.add(key);
+    catHits.push({ name: nameOf(p), kind: (p.subclass || p.class).replace(/_/g, ' '), ll: [lat, lon], d: from.distanceTo([lat, lon]) });
+  }
+  const minor = h => (c.minor ?? []).includes(h.kind) ? 1 : 0;
+  catHits = catHits.sort((a, b) => minor(a) - minor(b) || a.d - b.d).slice(0, 40);
+  catLayer.clearLayers();
+  for (const h of catHits)
+    h.marker = L.marker(h.ll, { title: h.name, icon: L.divIcon({ className: 'pin', html: `<span style="background:${c.color}"><i>${c.icon}</i></span>`,
+      iconSize: [36, 44], iconAnchor: [18, 41], popupAnchor: [0, -40] }) })
+      .bindPopup(popupHtml(h.name, h.ll, esc(h.kind))).addTo(catLayer);
+  $('results').innerHTML = `<p class="resHead">${c.icon} ${c.label} in this area · ${catHits.length}</p>` +
+    (catHits.length ? catHits.map((h, i) => `<div data-hit="${i}"><b>${esc(h.name)}</b><small><span class="kind">${esc(h.kind)}</span> · ${fmtDist(h.d)}</small></div>`).join('')
+      : '<p class="resHead">Nothing found here. Move the map or zoom out a little.</p>');
+  status('');
+}
+function setCat(key) {
+  cat = key;
+  document.querySelectorAll('[data-cat]').forEach(b => b.setAttribute('aria-pressed', b.dataset.cat === key));
+  if (!key) { catLayer.clearLayers(); $('results').innerHTML = ''; return; }
+  $('q').value = CATS[key].label;
+  if (map.getZoom() < 14) { status(`Looking for ${CATS[key].label.toLowerCase()}…`); map.setView(map.getCenter(), 15); }
+  else catSoon();
+}
+// Wait for the map to finish drawing the area, so all of its places are loaded.
+const catSoon = () => setTimeout(() => (gl.loaded() ? showCat() : gl.once('idle', showCat)), 50);
+document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => setCat(cat === b.dataset.cat ? null : b.dataset.cat));
+// Don't refresh while one of the places is open: that would close its popup.
+map.on('moveend', () => cat && !catLayer.getLayers().some(m => m.isPopupOpen()) && catSoon());
+$('results').addEventListener('click', e => {
+  const h = catHits[e.target.closest('[data-hit]')?.dataset.hit];
+  if (h) h.marker.openPopup(); // the popup pans the map to itself
+});
+
 // ---------- find location from a video ----------
 // Phones write GPS into MP4/MOV metadata as ISO 6709 text, e.g. "+37.3349-122.0090+010.000/".
 function parseISO6709(str) {
@@ -615,7 +687,7 @@ document.addEventListener('click', e => {
   if (open) showPanel(open.dataset.open);
   if (close) $(close.dataset.close).open = false;
 });
-$('q').addEventListener('input', () => { if (!$('q').value) $('results').innerHTML = ''; });
+$('q').addEventListener('input', () => { if (!$('q').value) { $('results').innerHTML = ''; if (cat) setCat(null); } });
 
 // ---------- travel mode icons (Drive / Transit / Walk / Bike), like Google's ----------
 document.querySelector('#dirForm').addEventListener('click', e => {
@@ -629,3 +701,9 @@ document.querySelector('#dirForm').addEventListener('click', e => {
   document.querySelector('.submodes').hidden = !transit;
   if ($('to').value && $('route').innerHTML) run(route); // a route is showing: switch it straight away
 });
+// Mouse wheel scrolls the chip row sideways on computers.
+document.querySelector('.chips').addEventListener('wheel', e => {
+  if (!e.deltaY) return;
+  e.preventDefault();
+  e.currentTarget.scrollLeft += e.deltaY;
+}, { passive: false });

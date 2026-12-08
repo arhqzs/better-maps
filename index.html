@@ -25,6 +25,10 @@
   #results:empty { display: none; }
   #results div { padding: 10px 16px; cursor: pointer; border-bottom: 1px solid #f1f3f4; font-size: 14px; }
   #results div:last-child { border: none; }
+  #results { max-height: 50vh; overflow: auto; }
+  #results small { display: block; color: #5f6368; margin-top: 2px; } .kind { text-transform: capitalize; }
+  .resHead { margin: 0; padding: 10px 16px 6px; font-size: 13px; color: #5f6368; }
+  body.dark #results small, body.dark .resHead { color: #9aa0a6; }
   #results div:hover { background: #f8f9fa; }
   .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px; }
   .chip { flex: none; height: 32px; padding: 0 14px; border: none; border-radius: 16px; background: #fff; font-size: 14px;
@@ -107,12 +111,20 @@
 <div id="top">
   <form id="searchForm" class="card bar" role="search">
     <button type="button" class="icon" id="menuBtn" aria-label="Menu" aria-expanded="false">☰</button>
-    <input id="q" placeholder="Search Better Maps" aria-label="Search places or addresses" autocomplete="off">
+    <input id="q" placeholder="Search places, or try “restaurants”" aria-label="Search places or addresses" autocomplete="off">
     <button class="icon" aria-label="Search">🔍</button>
     <button type="button" class="icon dir" id="dirBtn" aria-label="Directions" title="Directions">➦</button>
   </form>
   <div id="results" class="card"></div>
   <div class="chips">
+    <button class="chip" data-cat="food" aria-pressed="false">🍴 Restaurants</button>
+    <button class="chip" data-cat="coffee" aria-pressed="false">☕ Coffee</button>
+    <button class="chip" data-cat="sights" aria-pressed="false">📸 Things to do</button>
+    <button class="chip" data-cat="shopping" aria-pressed="false">🛍️ Shopping</button>
+    <button class="chip" data-cat="hotels" aria-pressed="false">🛏️ Hotels</button>
+    <button class="chip" data-cat="bars" aria-pressed="false">🍸 Bars</button>
+    <button class="chip" data-cat="parks" aria-pressed="false">🌳 Parks</button>
+    <button class="chip" data-cat="gas" aria-pressed="false">⛽ Gas</button>
     <button class="chip" data-poi="toilets" aria-pressed="false">🚻 Bathrooms</button>
     <button class="chip" data-poi="atm" aria-pressed="false">🏧 ATMs</button>
     <button class="chip" id="traffic" aria-pressed="false">🚦 Traffic</button>
