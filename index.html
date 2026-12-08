@@ -29,6 +29,11 @@
   .hint { font-size: 13px; color: #5f6368; margin: 0 0 6px; }
   .poi { font-size: 18px; line-height: 28px; text-align: center; background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
   .leaflet-popup-content button { margin-top: 6px; padding: 4px 10px; }
+  .leaflet-popup-content { width: 260px; }
+  .hero { display: block; width: 100%; height: 140px; object-fit: cover; border-radius: 8px; margin-top: 6px; }
+  .desc { margin: 6px 0; font-size: 13px; }
+  .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 6px; }
+  .photos img { width: 100%; height: 56px; object-fit: cover; border-radius: 4px; display: block; }
 </style>
 </head>
 <body>
@@ -64,6 +69,7 @@
         <option value="car">🚗 Drive</option><option value="foot">🚶 Walk</option><option value="bike">🚲 Bike</option>
       </select>
       <button>Go</button>
+      <button type="button" id="clearRoute" class="chip">✕ Close directions</button>
     </form>
     <div id="route"></div>
   </details>

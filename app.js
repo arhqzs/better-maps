@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const status = msg => ($('status').textContent = msg || '');
-const run = fn => Promise.resolve().then(fn).catch(e => e.name !== 'AbortError' && status('⚠️ ' + e.message));
+const run = fn => new Promise(ok => ok(fn())).catch(e => e.name !== 'AbortError' && status('⚠️ ' + e.message));
 
 // ---------- map ----------
 const map = L.map('map', { zoomControl: false }).setView([40.7128, -74.006], 13);
@@ -102,6 +102,43 @@ map.on('contextmenu', e => run(async () => {
   L.popup().setLatLng(e.latlng).setContent(popupHtml(j.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`, [lat, lng])).openOn(map);
 }));
 
+// ---------- description & photos for any place popup (Wikipedia + Wikimedia Commons) ----------
+const wikiApi = (host, params) =>
+  fetch(`https://${host}/w/api.php?format=json&origin=*&${new URLSearchParams(params)}`).then(r => r.json());
+const norm = s => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
+
+async function placeInfoHtml(name, [lat, lon]) {
+  const coord = `${lat}|${lon}`;
+  const [wiki, commons] = await Promise.all([
+    wikiApi(`${lang && lang !== 'local' ? lang : 'en'}.wikipedia.org`, { action: 'query', generator: 'geosearch',
+      ggscoord: coord, ggsradius: 10000, ggslimit: 20, prop: 'extracts|pageimages|info', inprop: 'url',
+      exintro: 1, explaintext: 1, exsentences: 3, exlimit: 20, piprop: 'thumbnail', pithumbsize: 400 }).catch(() => ({})),
+    wikiApi('commons.wikimedia.org', { action: 'query', generator: 'geosearch', ggsnamespace: 6,
+      ggscoord: coord, ggsradius: 150, ggslimit: 6, prop: 'imageinfo', iiprop: 'url', iiurlwidth: 300 }).catch(() => ({})),
+  ]);
+  // Only trust an article whose title matches the place name; nearby articles about other things would mislead.
+  const n = norm(name);
+  const page = n.length >= 3 && Object.values(wiki.query?.pages ?? {})
+    .filter(p => p.extract && (norm(p.title).includes(n) || n.includes(norm(p.title))))
+    .sort((a, b) => a.index - b.index)[0];
+  const photos = Object.values(commons.query?.pages ?? {})
+    .filter(p => /\.(jpe?g|png|webp)$/i.test(p.title) && p.imageinfo?.[0]?.thumburl).map(p => p.imageinfo[0]);
+  return (page ? (page.thumbnail ? `<img class="hero" src="${esc(page.thumbnail.source)}" alt="">` : '') +
+      `<p class="desc">${esc(page.extract)} <a href="${esc(page.fullurl)}" target="_blank" rel="noopener">Wikipedia</a></p>` : '') +
+    (photos.length ? `<div class="photos">${photos.map(i => `<a href="${esc(i.descriptionurl)}" target="_blank" rel="noopener"><img src="${esc(i.thumburl)}" alt="Photo taken nearby" loading="lazy"></a>`).join('')}</div>` : '');
+}
+
+const infoCache = new WeakMap();
+map.on('popupopen', async ({ popup }) => {
+  if (infoCache.has(popup)) return;
+  const base = popup.getContent();
+  const btn = popup.getElement()?.querySelector('.dirHere');
+  if (typeof base !== 'string' || !btn) return;
+  infoCache.set(popup, '');
+  const info = await placeInfoHtml(btn.dataset.name, btn.dataset.ll.split(',').map(Number)).catch(() => '');
+  if (info) popup.setContent(base.replace('<button class="dirHere"', info + '<button class="dirHere"'));
+});
+
 // ---------- directions ----------
 const imperial = navigator.language === 'en-US';
 const fmtDist = m => imperial
@@ -121,11 +158,14 @@ async function resolve(input) {
   return [+hit.lat, +hit.lon];
 }
 
+let routeSeq = 0; // bumped by Close so a route still loading is dropped
 async function route() {
+  const mine = ++routeSeq;
   status('Finding route…');
   const [a, b] = await Promise.all([resolve($('from')), resolve($('to'))]);
   const url = `https://routing.openstreetmap.de/routed-${$('mode').value}/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson&steps=true`;
   const j = await (await fetch(url)).json();
+  if (mine !== routeSeq) return;
   if (j.code !== 'Ok') throw new Error('No route found');
   const r = j.routes[0];
   routeLayer.clearLayers();
@@ -137,6 +177,15 @@ async function route() {
   status('');
 }
 $('dirForm').onsubmit = e => { e.preventDefault(); run(route); };
+$('clearRoute').onclick = () => {
+  routeSeq++;
+  routeLayer.clearLayers();
+  $('route').innerHTML = '';
+  $('to').value = '';
+  delete $('to').dataset.ll;
+  $('dirBox').open = false;
+  status('');
+};
 $('from').oninput = $('to').oninput = e => delete e.target.dataset.ll;
 
 document.addEventListener('click', e => {
