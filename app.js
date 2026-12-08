@@ -90,6 +90,7 @@ const popupHtml = (name, ll, extra = '') =>
   `<div class="place"><div class="heroSlot"></div><h3>${esc(name)}</h3>${extra ? `<div class="sub">${extra}</div>` : ''}` +
   `<div class="acts"><button class="act dirHere" data-ll="${ll}" data-name="${esc(name)}"><i>➦</i>Directions</button>` +
   `<a class="act" href="${gsvUrl(ll)}" target="_blank" rel="noopener"><i>🚶</i>Street view</a>` +
+  `<button class="act save" data-ll="${ll}" data-name="${esc(name)}"><i>🔖</i>Save</button>` +
   `<button class="act share" data-ll="${ll}" data-name="${esc(name)}"><i>↗</i>Share</button></div>` +
   `<div class="info"><small>Loading details…</small></div></div>`;
 L.Popup.prototype.options.autoPanPaddingTopLeft = L.point(16, 130); // keep cards clear of the search bar
@@ -400,10 +401,81 @@ map.on('popupopen', async ({ popup }) => {
   const btn = popup.getElement()?.querySelector('.dirHere');
   if (typeof base !== 'string' || !btn) return;
   infoCache.set(popup, '');
+  markSave(popup.getElement());
   const info = await placeInfoHtml(btn.dataset.name, btn.dataset.ll.split(',').map(Number)).catch(() => ({ hero: '', body: '' }));
+  const menuOpen = !!popup.getElement()?.querySelector('.saveMenu');
   popup.setContent(base.replace('<div class="heroSlot"></div>', info.hero)
     .replace('<div class="info"><small>Loading details…</small></div>', `<div class="info">${info.body}</div>`));
+  markSave(popup.getElement());
+  if (menuOpen) saveMenu(popup.getElement().querySelector('.save'));
 });
+map.on('popupopen', ({ popup }) => markSave(popup.getElement())); // cached cards too
+
+// ---------- saved places: Google's three default lists, kept in this browser ----------
+const LISTS = { fav: { label: 'Favorites', icon: '❤️', color: '#d93025' }, want: { label: 'Want to go', icon: '🚩', color: '#188038' },
+  star: { label: 'Starred places', icon: '⭐', color: '#f29900' } };
+let saved = JSON.parse(localStorage.getItem('saved') || '[]'); // [{ list, name, kind, ll }]
+const llKey = ll => ll.map(n => (+n).toFixed(5)).join(',');
+const listsAt = key => saved.filter(s => llKey(s.ll) === key).map(s => s.list);
+const savedLayer = L.layerGroup().addTo(map), savedPins = new Map();
+function drawSaved() {
+  savedLayer.clearLayers();
+  savedPins.clear();
+  for (const s of saved) {
+    const key = llKey(s.ll);
+    if (savedPins.has(key)) continue; // one pin per place, showing its first list
+    const l = LISTS[s.list];
+    savedPins.set(key, L.marker(s.ll, { title: s.name, icon: L.divIcon({ className: 'pin', html: `<span style="background:${l.color}"><i>${l.icon}</i></span>`,
+      iconSize: [36, 44], iconAnchor: [18, 41], popupAnchor: [0, -40] }) }).bindPopup(popupHtml(s.name, s.ll, esc(s.kind))).addTo(savedLayer));
+  }
+  if ($('savedBox').open) renderSaved();
+}
+function markSave(el) {
+  const b = el?.querySelector('.save');
+  if (!b) return;
+  const lists = listsAt(llKey(b.dataset.ll.split(',')));
+  b.classList.toggle('on', lists.length > 0);
+  b.innerHTML = lists.length ? `<i>${LISTS[lists[0]].icon}</i>Saved` : '<i>🔖</i>Save';
+}
+function saveMenu(b) {
+  const place = b.closest('.place'), lists = listsAt(llKey(b.dataset.ll.split(',')));
+  place.querySelector('.saveMenu')?.remove();
+  b.closest('.acts').insertAdjacentHTML('afterend', `<div class="saveMenu">` + Object.entries(LISTS).map(([k, l]) =>
+    `<button data-list="${k}" aria-pressed="${lists.includes(k)}">${l.icon} ${l.label}${lists.includes(k) ? '<b>✓</b>' : ''}</button>`).join('') + '</div>');
+}
+function renderSaved() {
+  $('savedList').innerHTML = saved.length ? Object.entries(LISTS).map(([k, l]) => {
+    const items = saved.map((s, i) => [s, i]).filter(([s]) => s.list === k);
+    return items.length ? `<p class="resHead">${l.icon} ${l.label} · ${items.length}</p>` + items.map(([s, i]) =>
+      `<div data-saved="${i}"><span><b>${esc(s.name)}</b><small>${esc(s.kind)}</small></span>` +
+      `<button class="ghost" data-unsave="${i}" aria-label="Remove ${esc(s.name)}" title="Remove">✕</button></div>`).join('') : '';
+  }).join('') : '<p class="hint">No saved places yet. Open any place and tap 🔖 Save.</p>';
+}
+function storeSaved() { localStorage.setItem('saved', JSON.stringify(saved)); drawSaved(); }
+$('savedBox').addEventListener('toggle', () => $('savedBox').open && renderSaved());
+document.addEventListener('click', e => {
+  const b = e.target.closest('.act.save'), li = e.target.closest('.saveMenu [data-list]');
+  const un = e.target.closest('[data-unsave]'), row = e.target.closest('[data-saved]');
+  if (b) return b.closest('.place').querySelector('.saveMenu') ? b.closest('.place').querySelector('.saveMenu').remove() : saveMenu(b);
+  if (li) {
+    const sb = li.closest('.place').querySelector('.act.save'), key = llKey(sb.dataset.ll.split(','));
+    const i = saved.findIndex(s => s.list === li.dataset.list && llKey(s.ll) === key);
+    if (i >= 0) saved.splice(i, 1);
+    else saved.push({ list: li.dataset.list, name: sb.dataset.name, kind: li.closest('.place').querySelector('.sub')?.textContent.slice(0, 80) ?? '',
+      ll: sb.dataset.ll.split(',').map(Number) });
+    storeSaved();
+    status(i >= 0 ? `Removed from ${LISTS[li.dataset.list].label}` : `Saved to ${LISTS[li.dataset.list].label}`);
+    markSave(li.closest('.leaflet-popup'));
+    return saveMenu(sb);
+  }
+  if (un) { saved.splice(+un.dataset.unsave, 1); return storeSaved(); }
+  if (row) {
+    const s = saved[+row.dataset.saved];
+    map.setView(s.ll, Math.max(map.getZoom(), 16));
+    savedPins.get(llKey(s.ll))?.openPopup();
+  }
+});
+drawSaved();
 
 // ---------- directions ----------
 const fmtDist = m => imperial
@@ -840,7 +912,7 @@ $('vidGo').onclick = () => (async () => {
 })().catch(e => vidOut('⚠️ ' + esc(e.message)));
 
 // ---------- panels: menu, directions and video open one at a time under the search bar ----------
-const panels = ['menu', 'dirBox', 'vidBox'];
+const panels = ['menu', 'dirBox', 'vidBox', 'savedBox'];
 function showPanel(id) {
   for (const p of panels) {
     const on = p === id && (p === 'menu' ? $(p).hidden : !$(p).open);
