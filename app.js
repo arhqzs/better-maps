@@ -85,9 +85,21 @@ let here = null;
 
 // Google's own Street View page opens free with no key; it covers far more of the world than any open source.
 const gsvUrl = ([lat, lon]) => `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lon}`;
+// A place card like Google's: photo, name, type, action buttons, then details filled in when it opens.
 const popupHtml = (name, ll, extra = '') =>
-  `<b>${esc(name)}</b>${extra ? '<br>' + extra : ''}<br><button class="dirHere" data-ll="${ll}" data-name="${esc(name)}">Directions</button>` +
-  ` <a href="${gsvUrl(ll)}" target="_blank" rel="noopener">🚶 Street view</a>`;
+  `<div class="place"><div class="heroSlot"></div><h3>${esc(name)}</h3>${extra ? `<div class="sub">${extra}</div>` : ''}` +
+  `<div class="acts"><button class="act dirHere" data-ll="${ll}" data-name="${esc(name)}"><i>➦</i>Directions</button>` +
+  `<a class="act" href="${gsvUrl(ll)}" target="_blank" rel="noopener"><i>🚶</i>Street view</a>` +
+  `<button class="act share" data-ll="${ll}" data-name="${esc(name)}"><i>↗</i>Share</button></div>` +
+  `<div class="info"><small>Loading details…</small></div></div>`;
+L.Popup.prototype.options.autoPanPaddingTopLeft = L.point(16, 130); // keep cards clear of the search bar
+document.addEventListener('click', e => {
+  const b = e.target.closest('.share');
+  if (!b) return;
+  const url = `https://www.google.com/maps/search/?api=1&query=${b.dataset.ll}`;
+  if (navigator.share) navigator.share({ title: b.dataset.name, url }).catch(() => {});
+  else navigator.clipboard.writeText(`${b.dataset.name} ${url}`).then(() => status('Link copied'), () => status(url));
+});
 
 function locate() {
   return new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(p => {
@@ -298,20 +310,44 @@ function openState(week, now = new Date()) {
 const hoursHtml = oh => {
   const week = parseHours(oh), st = week && openState(week);
   const table = week ? DAY_NAMES.map((n, i) => `<tr><td>${n}</td><td>${week[i].length ? week[i].map(([s, e]) => `${fmtHM(s)}–${fmtHM(e % 1440)}`).join(', ') : 'Closed'}</td></tr>`).join('')
-    : `<tr><td>${esc(oh)}</td></tr>`;
-  return `<details class="hours"><summary>${st ? `<b class="${st.open ? 'open' : 'closed'}">${st.text.split(' · ')[0]}</b> · ${st.text.split(' · ')[1] ?? ''}` : '🕒 Hours'}</summary><table>${table}</table></details>`;
+    : oh.split(';').map(r => `<tr><td>${esc(r.trim())}</td></tr>`).join(''); // as written, one rule per line
+  return `<details class="hours"><summary>${st ? `<b class="${st.open ? 'open' : 'closed'}">${st.text.split(' · ')[0]}</b> · ${st.text.split(' · ')[1] ?? ''}` : 'Hours'}</summary><table>${table}</table></details>`;
 };
 
-// The place's own OpenStreetMap entry: hours, phone, website. Looked up by name right around the spot.
+// The place's own OpenStreetMap entry (address, hours, phone, website, features). Looked up by name right around the spot.
 async function placeTags(name, [lat, lon]) {
   const d = 0.0015, box = [lon - d, lat + d, lon + d, lat - d].join(',');
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&extratags=1&bounded=1&viewbox=${box}&q=${encodeURIComponent(name)}`);
-  return r.ok ? (await r.json())[0]?.extratags ?? {} : {};
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&extratags=1&addressdetails=1&bounded=1&viewbox=${box}&q=${encodeURIComponent(name)}${langParam()}`);
+  return r.ok ? (await r.json())[0] ?? {} : {};
 }
+
+const yes = v => v && !/^(no|none)$/.test(v);
+// What OpenStreetMap knows about a place, worded like Google's "highlights".
+const highlights = t => [
+  [t.takeaway, v => yes(v) && '🥡 Takeout'], [t.delivery, v => yes(v) && '🛵 Delivery'],
+  [t.outdoor_seating, v => yes(v) && '☀️ Outdoor seating'],
+  [t.reservation, v => /yes|recommended|required/.test(v) && `📅 Reservations${v === 'required' ? ' required' : ''}`],
+  [t.wheelchair, v => v === 'yes' ? '♿ Wheelchair accessible' : v === 'limited' ? '♿ Partly accessible' : v === 'no' && '🚫 Not wheelchair accessible'],
+  [t.internet_access, v => /wlan|wifi|yes/.test(v) && `📶 Wi-Fi${t['internet_access:fee'] === 'no' ? ' (free)' : ''}`],
+  [t['diet:vegetarian'], v => yes(v) && `🥗 Vegetarian${v === 'only' ? ' only' : ' options'}`],
+  [t['diet:vegan'], v => yes(v) && `🌱 Vegan${v === 'only' ? ' only' : ' options'}`],
+  [t['diet:halal'], v => yes(v) && '☪️ Halal'], [t['diet:gluten_free'], v => yes(v) && '🌾 Gluten-free options'],
+  [t.air_conditioning, v => yes(v) && '❄️ Air conditioning'], [t.smoking, v => v === 'no' && '🚭 No smoking'],
+  [t.dog, v => yes(v) && '🐕 Dogs allowed'], [t.drive_through, v => yes(v) && '🚗 Drive-through'],
+  [t.toilets, v => yes(v) && '🚻 Restrooms'],
+  [t['payment:credit_cards'] || t['payment:cards'] || t['payment:debit_cards'], v => yes(v) && '💳 Cards accepted'],
+  [t['payment:cash'], v => v === 'no' && '💵 No cash'],
+  [t.fee, v => v === 'no' ? '🆓 Free entry' : v === 'yes' && '🎟️ Entry fee'],
+  [t.stars, v => /^[1-7]/.test(v) && `${'⭐'.repeat(parseInt(v))} hotel`],
+].map(([v, f]) => v && f(v)).filter(Boolean);
+console.assert(highlights({ takeaway: 'yes', wheelchair: 'limited', delivery: 'no' }).join() === '🥡 Takeout,♿ Partly accessible', 'highlights');
+const nice = v => v.split(';').map(x => x.trim().replace(/_/g, ' ')).map(x => x[0].toUpperCase() + x.slice(1)).join(', ');
+const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(text)}</a>`;
+const row = (icon, html) => `<div class="fact"><span>${icon}</span><div>${html}</div></div>`;
 
 async function placeInfoHtml(name, [lat, lon]) {
   const coord = `${lat}|${lon}`;
-  const [tags, wiki, commons] = await Promise.all([
+  const [osm, wiki, commons] = await Promise.all([
     placeTags(name, [lat, lon]).catch(() => ({})),
     // Wikipedia's own search, limited to articles near the place, ranks the right article first.
     wikiApi(`${lang && lang !== 'local' ? lang : 'en'}.wikipedia.org`, { action: 'query', generator: 'search',
@@ -320,19 +356,41 @@ async function placeInfoHtml(name, [lat, lon]) {
     wikiApi('commons.wikimedia.org', { action: 'query', generator: 'geosearch', ggsnamespace: 6,
       ggscoord: coord, ggsradius: 150, ggslimit: 6, prop: 'imageinfo', iiprop: 'url', iiurlwidth: 300 }).catch(() => ({})),
   ]);
+  const t = osm.extratags ?? {}, a = osm.address ?? {};
   // Only trust an article whose title matches the place name; nearby articles about other things would mislead.
-  const page = Object.values(wiki.query?.pages ?? {})
+  let page = Object.values(wiki.query?.pages ?? {})
     .filter(p => p.extract && titleMatches(p.title, name))
-    .sort((a, b) => a.index - b.index)[0];
+    .sort((x, y) => x.index - y.index)[0];
+  if (!page && /^[a-z-]+:./.test(t.wikipedia ?? '')) { // the place names its own article: "fr:Musée du Louvre"
+    const [wl, title] = [t.wikipedia.slice(0, t.wikipedia.indexOf(':')), t.wikipedia.slice(t.wikipedia.indexOf(':') + 1)];
+    const j = await fetch(`https://${wl}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`).then(r => r.json()).catch(() => ({}));
+    if (j.extract) page = { extract: j.extract, fullurl: j.content_urls?.desktop?.page, thumbnail: j.thumbnail };
+  }
   const photos = Object.values(commons.query?.pages ?? {})
     .filter(p => /\.(jpe?g|png|webp)$/i.test(p.title) && p.imageinfo?.[0]?.thumburl).map(p => p.imageinfo[0]);
-  const site = tags.website || tags['contact:website'], phone = tags.phone || tags['contact:phone'];
-  const facts = (tags.opening_hours ? hoursHtml(tags.opening_hours) : '') +
-    (phone ? `<div class="fact">📞 <a href="tel:${esc(phone.split(';')[0])}">${esc(phone.split(';')[0])}</a></div>` : '') +
-    (site && /^https?:\/\//.test(site) ? `<div class="fact">🌐 <a href="${esc(site)}" target="_blank" rel="noopener">${esc(new URL(site).hostname.replace(/^www\./, ''))}</a></div>` : '');
-  return facts + (page ? (page.thumbnail ? `<img class="hero" src="${esc(page.thumbnail.source)}" alt="">` : '') +
-      `<p class="desc">${esc(page.extract)} <a href="${esc(page.fullurl)}" target="_blank" rel="noopener">Wikipedia</a></p>` : '') +
-    (photos.length ? `<div class="photos">${photos.map(i => `<a href="${esc(i.descriptionurl)}" target="_blank" rel="noopener"><img src="${esc(i.thumburl)}" alt="Photo taken nearby" loading="lazy"></a>`).join('')}</div>` : '');
+  const heroSrc = page?.thumbnail?.source || (/^https:\/\/.+\.(jpe?g|png|webp)$/i.test(t.image ?? '') && t.image);
+
+  const street = [a.house_number, a.road].filter(Boolean).join(' ');
+  const address = [street, a.city || a.town || a.village || a.suburb, a.postcode].filter(Boolean).join(', ');
+  const site = t.website || t['contact:website'], phone = (t.phone || t['contact:phone'] || '').split(';')[0];
+  const menu = t['website:menu'] || t['contact:menu'];
+  const social = [['Instagram', t['contact:instagram']], ['Facebook', t['contact:facebook']]]
+    .filter(([, u]) => /^https:\/\//.test(u ?? '')).map(([n, u]) => link(u, n));
+  const hl = highlights(t);
+  const body =
+    (address ? row('📍', esc(address)) : '') +
+    (t.opening_hours ? row('🕒', hoursHtml(t.opening_hours)) : '') +
+    (t.cuisine ? row('🍽️', esc(nice(t.cuisine))) : '') +
+    (phone ? row('📞', `<a href="tel:${esc(phone)}">${esc(phone)}</a>`) : '') +
+    (site && /^https?:\/\//.test(site) ? row('🌐', link(site, new URL(site).hostname.replace(/^www\./, ''))) : '') +
+    (menu && /^https?:\/\//.test(menu) ? row('📋', link(menu, 'Menu')) : '') +
+    (t.email ? row('✉️', `<a href="mailto:${esc(t.email)}">${esc(t.email)}</a>`) : '') +
+    (social.length ? row('💬', social.join(' · ')) : '') +
+    (hl.length ? `<div class="hl">${hl.map(h => `<span>${esc(h)}</span>`).join('')}</div>` : '') +
+    (page ? `<p class="desc">${esc(page.extract)} ${page.fullurl ? link(page.fullurl, 'Wikipedia') : ''}</p>`
+      : t.description ? `<p class="desc">${esc(t.description)}</p>` : '') +
+    (photos.length ? `<p class="photosHead">Photos nearby</p><div class="photos">${photos.map(i => `<a href="${esc(i.descriptionurl)}" target="_blank" rel="noopener"><img src="${esc(i.thumburl)}" alt="Photo taken nearby" loading="lazy"></a>`).join('')}</div>` : '');
+  return { hero: heroSrc ? `<img class="hero top" src="${esc(heroSrc)}" alt="">` : '', body };
 }
 
 const infoCache = new WeakMap();
@@ -342,8 +400,9 @@ map.on('popupopen', async ({ popup }) => {
   const btn = popup.getElement()?.querySelector('.dirHere');
   if (typeof base !== 'string' || !btn) return;
   infoCache.set(popup, '');
-  const info = await placeInfoHtml(btn.dataset.name, btn.dataset.ll.split(',').map(Number)).catch(() => '');
-  if (info) popup.setContent(base.replace('<button class="dirHere"', info + '<button class="dirHere"'));
+  const info = await placeInfoHtml(btn.dataset.name, btn.dataset.ll.split(',').map(Number)).catch(() => ({ hero: '', body: '' }));
+  popup.setContent(base.replace('<div class="heroSlot"></div>', info.hero)
+    .replace('<div class="info"><small>Loading details…</small></div>', `<div class="info">${info.body}</div>`));
 });
 
 // ---------- directions ----------
