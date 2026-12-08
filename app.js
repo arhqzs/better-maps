@@ -240,9 +240,79 @@ function titleMatches(title, name) {
 console.assert(titleMatches('Eiffel Tower', 'Tour Eiffel') && titleMatches('Louvre', 'Musée du Louvre'), 'title match');
 console.assert(!titleMatches('Osaka', 'Osaka Tonkatsu (大阪とんかつ), Dotonbori main store, 1-1-10 Sennichimae, Chuo-ku, Osaka'), 'title no match');
 
+// ---------- opening hours (OpenStreetMap's "Mo-Fr 09:00-18:00; Sa 10:00-14:00" format) ----------
+const imperial = navigator.language === 'en-US';
+const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+// Returns 7 lists (Mon..Sun) of [startMinute, endMinute], or null for formats this doesn't understand.
+// shortcut: handles weekdays and times only (no holidays, months or "sunset"); those show as the raw text instead.
+function parseHours(str) {
+  const week = DAYS.map(() => []);
+  const mins = hm => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
+  for (let rule of str.split(';')) {
+    rule = rule.trim().replace(/\s*,?\s*\bPH\b\s*(off|closed)?/g, '').trim(); // ignore public-holiday notes
+    if (!rule) continue;
+    if (rule === '24/7') { week.forEach((_, i) => (week[i] = [[0, 1440]])); continue; }
+    const m = rule.match(/^((?:(?:Mo|Tu|We|Th|Fr|Sa|Su)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?,?)+)?\s*(.*)$/);
+    const days = [];
+    for (const part of (m[1] || 'Mo-Su').split(',').filter(Boolean)) {
+      const [a, b = a] = part.split('-').map(d => DAYS.indexOf(d));
+      for (let d = a; ; d = (d + 1) % 7) { days.push(d); if (d === b) break; } // "We-Mo" wraps past Sunday
+    }
+    const times = m[2].trim();
+    let ranges;
+    if (/^(off|closed)$/i.test(times)) ranges = [];
+    else {
+      ranges = times.split(/\s*,\s*/).map(t => t.match(/^(\d{1,2}:\d\d)-(\d{1,2}:\d\d)\+?$/));
+      if (!ranges.length || ranges.some(r => !r)) return null;
+      ranges = ranges.map(([, a, b]) => { const s = mins(a); let e = mins(b); if (e <= s) e += 1440; return [s, e]; });
+    }
+    for (const d of days) week[d] = ranges; // later rules override earlier ones, as in OpenStreetMap
+  }
+  return week;
+}
+const fmtHM = min => {
+  const h = Math.floor(min / 60) % 24, m = String(min % 60).padStart(2, '0');
+  return imperial ? `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}` : `${String(h).padStart(2, '0')}:${m}`;
+};
+// shortcut: uses this device's clock, so a place in another time zone can show the wrong open/closed; fine for nearby places.
+function openState(week, now = new Date()) {
+  const d = (now.getDay() + 6) % 7, t = now.getHours() * 60 + now.getMinutes();
+  const late = week[(d + 6) % 7].find(([, e]) => e > 1440 && t < e - 1440); // still open from last night
+  if (late) return { open: true, text: `Open · closes ${fmtHM(late[1])}` };
+  const cur = week[d].find(([s, e]) => s <= t && t < e);
+  if (cur) return { open: true, text: `Open · closes ${fmtHM(cur[1])}` };
+  for (let i = 0; i < 7; i++) {
+    const next = week[(d + i) % 7].find(([s]) => i > 0 || s > t);
+    if (next) return { open: false, text: `Closed · opens ${fmtHM(next[0])}${i === 0 ? '' : i === 1 ? ' tomorrow' : ' ' + DAY_NAMES[(d + i) % 7]}` };
+  }
+  return { open: false, text: 'Closed' };
+}
+{
+  const w = parseHours('Mo-Fr 09:00-18:00; Sa 10:00-02:00; Su off');
+  const at = (day, hm) => openState(w, new Date(2026, 0, 5 + day, ...hm.split(':').map(Number))); // 5 Jan 2026 is a Monday
+  console.assert(at(0, '10:00').open && !at(0, '19:00').open && at(6, '01:00').open && !at(6, '12:00').open, 'hours: open/closed');
+  console.assert(at(6, '12:00').text.includes('tomorrow') && parseHours('We-Mo 10:30-17:30')[1].length === 0, 'hours: next/wrap');
+  console.assert(parseHours('sunrise-sunset') === null && parseHours('24/7')[3][0][1] === 1440, 'hours: other formats');
+}
+const hoursHtml = oh => {
+  const week = parseHours(oh), st = week && openState(week);
+  const table = week ? DAY_NAMES.map((n, i) => `<tr><td>${n}</td><td>${week[i].length ? week[i].map(([s, e]) => `${fmtHM(s)}–${fmtHM(e % 1440)}`).join(', ') : 'Closed'}</td></tr>`).join('')
+    : `<tr><td>${esc(oh)}</td></tr>`;
+  return `<details class="hours"><summary>${st ? `<b class="${st.open ? 'open' : 'closed'}">${st.text.split(' · ')[0]}</b> · ${st.text.split(' · ')[1] ?? ''}` : '🕒 Hours'}</summary><table>${table}</table></details>`;
+};
+
+// The place's own OpenStreetMap entry: hours, phone, website. Looked up by name right around the spot.
+async function placeTags(name, [lat, lon]) {
+  const d = 0.0015, box = [lon - d, lat + d, lon + d, lat - d].join(',');
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&extratags=1&bounded=1&viewbox=${box}&q=${encodeURIComponent(name)}`);
+  return r.ok ? (await r.json())[0]?.extratags ?? {} : {};
+}
+
 async function placeInfoHtml(name, [lat, lon]) {
   const coord = `${lat}|${lon}`;
-  const [wiki, commons] = await Promise.all([
+  const [tags, wiki, commons] = await Promise.all([
+    placeTags(name, [lat, lon]).catch(() => ({})),
     // Wikipedia's own search, limited to articles near the place, ranks the right article first.
     wikiApi(`${lang && lang !== 'local' ? lang : 'en'}.wikipedia.org`, { action: 'query', generator: 'search',
       gsrsearch: `${name} nearcoord:3km,${lat},${lon}`, gsrlimit: 5, prop: 'extracts|pageimages|info', inprop: 'url',
@@ -256,7 +326,11 @@ async function placeInfoHtml(name, [lat, lon]) {
     .sort((a, b) => a.index - b.index)[0];
   const photos = Object.values(commons.query?.pages ?? {})
     .filter(p => /\.(jpe?g|png|webp)$/i.test(p.title) && p.imageinfo?.[0]?.thumburl).map(p => p.imageinfo[0]);
-  return (page ? (page.thumbnail ? `<img class="hero" src="${esc(page.thumbnail.source)}" alt="">` : '') +
+  const site = tags.website || tags['contact:website'], phone = tags.phone || tags['contact:phone'];
+  const facts = (tags.opening_hours ? hoursHtml(tags.opening_hours) : '') +
+    (phone ? `<div class="fact">📞 <a href="tel:${esc(phone.split(';')[0])}">${esc(phone.split(';')[0])}</a></div>` : '') +
+    (site && /^https?:\/\//.test(site) ? `<div class="fact">🌐 <a href="${esc(site)}" target="_blank" rel="noopener">${esc(new URL(site).hostname.replace(/^www\./, ''))}</a></div>` : '');
+  return facts + (page ? (page.thumbnail ? `<img class="hero" src="${esc(page.thumbnail.source)}" alt="">` : '') +
       `<p class="desc">${esc(page.extract)} <a href="${esc(page.fullurl)}" target="_blank" rel="noopener">Wikipedia</a></p>` : '') +
     (photos.length ? `<div class="photos">${photos.map(i => `<a href="${esc(i.descriptionurl)}" target="_blank" rel="noopener"><img src="${esc(i.thumburl)}" alt="Photo taken nearby" loading="lazy"></a>`).join('')}</div>` : '');
 }
@@ -273,7 +347,6 @@ map.on('popupopen', async ({ popup }) => {
 });
 
 // ---------- directions ----------
-const imperial = navigator.language === 'en-US';
 const fmtDist = m => imperial
   ? (m < 160 ? `${Math.round(m * 3.281)} ft` : `${(m / 1609.34).toFixed(1)} mi`)
   : (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
@@ -452,6 +525,17 @@ document.addEventListener('click', e => {
 });
 
 // ---------- bathrooms & ATMs (OpenStreetMap via Overpass) ----------
+// The main Overpass server is often overloaded; the mail.ru copy of it answers when it doesn't.
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+async function overpass(query, signal) {
+  let r;
+  for (const url of OVERPASS) {
+    r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(query), signal })
+      .catch(e => { if (e.name === 'AbortError') throw e; return null; });
+    if (r?.ok) return r;
+  }
+  return r ?? new Response(null, { status: 503 });
+}
 const POI = {
   toilets: { q: 'nwr[amenity=toilets];', icon: '🚻', label: 'Bathroom', color: '#1a73e8' },
   atm: { q: 'nwr[amenity=atm];nwr[amenity=bank][atm=yes];', icon: '🏧', label: 'ATM', color: '#188038' },
@@ -469,7 +553,7 @@ async function loadPoi(type) {
   const b = map.getBounds();
   const query = `[out:json][timeout:25][bbox:${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}];(${p.q});out center tags 300;`;
   status(`Loading ${p.label}s…`);
-  const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(query), signal: p.ctrl.signal });
+  const r = await overpass(query, p.ctrl.signal);
   if (!r.ok) throw new Error(`${p.label} data is busy, try again in a moment`);
   const j = await r.json();
   p.layer.clearLayers();
@@ -494,19 +578,20 @@ map.on('moveend', () => Object.keys(POI).forEach(k => POI[k].active && run(() =>
 
 // ---------- place types: restaurants, shopping, things to do… (from the map's own data, so it's instant) ----------
 const CATS = {
-  food: { label: 'Restaurants', icon: '🍴', color: '#e8710a', classes: ['restaurant', 'fast_food'],
+  food: { label: 'Restaurants', icon: '🍴', color: '#e8710a', classes: ['restaurant', 'fast_food'], osm: 'nwr[amenity~"^(restaurant|fast_food)$"]',
     words: 'restaurants?|food|places to eat|eat|dinner|lunch|breakfast' },
-  coffee: { label: 'Coffee', icon: '☕', color: '#e8710a', classes: ['cafe', 'bakery', 'ice_cream'], words: 'coffee|caf[eé]s?|bakery|bakeries' },
+  coffee: { label: 'Coffee', icon: '☕', color: '#e8710a', classes: ['cafe', 'bakery', 'ice_cream'], osm: 'nwr[amenity~"^(cafe|ice_cream)$"];nwr[shop=bakery]', words: 'coffee|caf[eé]s?|bakery|bakeries' },
   sights: { label: 'Things to do', icon: '📸', color: '#12b5cb',
     classes: ['attraction', 'museum', 'monument', 'castle', 'zoo', 'aquarium', 'theatre', 'viewpoint', 'stadium', 'art_gallery'],
+    osm: 'nwr[tourism~"^(museum|attraction|zoo|aquarium|gallery)$"];nwr[amenity=theatre]',
     minor: ['artwork', 'gallery', 'art'], // statues, murals and art shops: listed after the real sights
     words: 'sight ?seeing|sights|things to do|attractions?|museums?|landmarks?|tourist spots?' },
-  shopping: { label: 'Shopping', icon: '🛍️', color: '#1a73e8', classes: ['shop', 'clothing_store', 'grocery', 'alcohol_shop'],
+  shopping: { label: 'Shopping', icon: '🛍️', color: '#1a73e8', classes: ['shop', 'clothing_store', 'grocery', 'alcohol_shop'], osm: 'nwr[shop]',
     words: 'shop(s|ping)?|stores?|malls?' },
-  hotels: { label: 'Hotels', icon: '🛏️', color: '#d01884', classes: ['lodging'], words: 'hotels?|hostels?|places to stay|lodging' },
-  bars: { label: 'Bars', icon: '🍸', color: '#9334e6', classes: ['bar', 'beer'], words: 'bars?|pubs?|drinks|nightlife' },
-  parks: { label: 'Parks', icon: '🌳', color: '#188038', classes: ['park', 'garden'], words: 'parks?|gardens?' },
-  gas: { label: 'Gas', icon: '⛽', color: '#5f6368', classes: ['fuel'], words: 'gas( stations?)?|petrol|fuel' },
+  hotels: { label: 'Hotels', icon: '🛏️', color: '#d01884', classes: ['lodging'], osm: 'nwr[tourism~"^(hotel|hostel|guest_house)$"]', words: 'hotels?|hostels?|places to stay|lodging' },
+  bars: { label: 'Bars', icon: '🍸', color: '#9334e6', classes: ['bar', 'beer'], osm: 'nwr[amenity~"^(bar|pub|biergarten)$"]', words: 'bars?|pubs?|drinks|nightlife' },
+  parks: { label: 'Parks', icon: '🌳', color: '#188038', classes: ['park', 'garden'], osm: 'nwr[leisure~"^(park|garden)$"]', words: 'parks?|gardens?' },
+  gas: { label: 'Gas', icon: '⛽', color: '#5f6368', classes: ['fuel'], osm: 'nwr[amenity=fuel]', words: 'gas( stations?)?|petrol|fuel' },
 };
 // A typed search is a place type only when the whole search is that, so "Hotel de Ville" still finds the building.
 const catFor = q => Object.keys(CATS).find(k =>
@@ -538,10 +623,35 @@ function showCat() {
     h.marker = L.marker(h.ll, { title: h.name, icon: L.divIcon({ className: 'pin', html: `<span style="background:${c.color}"><i>${c.icon}</i></span>`,
       iconSize: [36, 44], iconAnchor: [18, 41], popupAnchor: [0, -40] }) })
       .bindPopup(popupHtml(h.name, h.ll, esc(h.kind))).addTo(catLayer);
-  $('results').innerHTML = `<p class="resHead">${c.icon} ${c.label} in this area · ${catHits.length}</p>` +
-    (catHits.length ? catHits.map((h, i) => `<div data-hit="${i}"><b>${esc(h.name)}</b><small><span class="kind">${esc(h.kind)}</span> · ${fmtDist(h.d)}</small></div>`).join('')
-      : '<p class="resHead">Nothing found here. Move the map or zoom out a little.</p>');
+  renderCatList();
+  if (catHits.length) run(() => catHours(cat, L.latLngBounds(catHits.map(h => h.ll)).pad(0.05))); // just around the listed places: much faster
   status('');
+}
+function renderCatList() {
+  const c = CATS[cat];
+  $('results').innerHTML = `<p class="resHead">${c.icon} ${c.label} in this area · ${catHits.length}</p>` +
+    (catHits.length ? catHits.map((h, i) => {
+      const st = h.week && openState(h.week);
+      return `<div data-hit="${i}"><b>${esc(h.name)}</b><small><span class="kind">${esc(h.kind)}</span> · ${fmtDist(h.d)}` +
+        (st ? ` · <span class="${st.open ? 'open' : 'closed'}">${st.text.split(' · ')[0]}</span> · ${st.text.split(' · ')[1] ?? ''}` : '') + '</small></div>';
+    }).join('') : '<p class="resHead">Nothing found here. Move the map or zoom out a little.</p>');
+}
+// Opening hours for the whole list in one request. Best effort: if the service is busy the list just has no hours.
+let hoursCtrl;
+async function catHours(key, b) {
+  hoursCtrl?.abort();
+  hoursCtrl = new AbortController();
+  const q = `[out:json][timeout:25][bbox:${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}];(${CATS[key].osm.split(';').map(x => x + '[opening_hours][name];').join('')});out center tags 500;`;
+  const r = await overpass(q, hoursCtrl.signal).catch(e => { if (e.name === 'AbortError') throw e; return null; });
+  if (!r?.ok || cat !== key) return;
+  const els = (await r.json()).elements;
+  for (const h of catHits) {
+    const el = els.find(e => e.tags.name.toLowerCase() === h.name.toLowerCase() ||
+      Object.entries(e.tags).some(([k, v]) => k.startsWith('name:') && v.toLowerCase() === h.name.toLowerCase()));
+    const ll = el && (el.center ? [el.center.lat, el.center.lon] : [el.lat, el.lon]);
+    if (ll && L.latLng(ll).distanceTo(h.ll) < 150) h.week = parseHours(el.tags.opening_hours);
+  }
+  renderCatList();
 }
 function setCat(key) {
   cat = key;
