@@ -333,9 +333,9 @@ $('vidGo').onclick = () => (async () => {
   const gps = await gpsFromFile(file);
   if (gps) return showFound(gps, 'Where this video was recorded', 'Exact GPS location saved by the camera');
   const caption = $('caption').value.trim();
-  vidOut('No GPS tag. Asking AI to recognise the place (can take up to a minute)…');
+  vidOut('No GPS tag. Asking AI to recognise the place (can take 1–2 minutes)…');
   let g = null, aiError = '';
-  try { g = await askHelperAI(await grabFrames(file), caption); } catch (e) { aiError = e.message; }
+  try { g = await askHelperAI(await grabFrames(file, 8), caption); } catch (e) { aiError = e.message; }
   if (g && g.confidence !== 'none' && isFinite(g.lat) && isFinite(g.lon))
     return showFound([g.lat, g.lon], g.place, `AI guess, ${g.confidence} confidence: ${g.why}`);
   const c = caption && await captionSearch(caption);

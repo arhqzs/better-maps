@@ -80,7 +80,7 @@ def locate(frames, caption):
         raise RuntimeError("Claude Code was not found on this PC")
     with tempfile.TemporaryDirectory() as tmp:
         names = []
-        for i, b64 in enumerate(frames[:6]):
+        for i, b64 in enumerate(frames[:8]):
             names.append(f"frame{i + 1}.jpg")
             with open(os.path.join(tmp, names[-1]), "wb") as f:
                 f.write(base64.b64decode(b64, validate=True))
@@ -88,9 +88,11 @@ def locate(frames, caption):
                   + (f'. The caption of the video is: "{caption[:1000]}"' if caption else "")
                   + ". Work out where it was filmed from landmarks, signs, shop or restaurant names, language, "
                     "architecture, terrain and vegetation. Give the most specific place you can (a venue or street "
-                    'if possible) and its coordinates. Use confidence "none" if you cannot tell.')
+                    'if possible) and its coordinates. If the clues point to a specific restaurant, shop or venue, use web '
+                    'search to identify it by name and get its real address and coordinates; only name a venue the '
+                    'evidence supports, and say in "why" how you confirmed it. Use confidence "none" if you cannot tell.')
         out = subprocess.run(
-            [exe, "-p", prompt, "--tools", "Read", "--allowedTools", "Read", "--output-format", "json",
+            [exe, "-p", prompt, "--tools", "Read,WebSearch,WebFetch", "--allowedTools", "Read,WebSearch,WebFetch", "--output-format", "json",
              "--no-session-persistence", "--json-schema", LOCATION_SCHEMA],
             cwd=tmp, capture_output=True, text=True, encoding="utf-8", timeout=300)
     try:
